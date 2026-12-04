@@ -2,6 +2,7 @@
 .env
 storage/
 data/
+docs/study_notes/
 __pycache__/
 .pytest_cache/
 *.pyc
