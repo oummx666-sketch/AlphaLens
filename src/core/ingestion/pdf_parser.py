@@ -1,0 +1,479 @@
+# -*- coding: utf-8 -*-
+"""通用 PDF 表格保真解析器（100% 领域无关，领域规则通过 TableRuleSet 注入）。"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import pymupdf
+
+from .models import ParsedPage, ParsedTable, TableRuleSet
+
+MIN_TABLE_ROWS = 2
+MIN_TABLE_COLS = 2
+BBOX_OVERLAP_THRESHOLD = 0.45
+CONTINUATION_TOP_RATIO = 0.28
+
+
+def clean_cell_text(raw: Optional[str]) -> str:
+    if raw is None:
+        return ""
+    text = str(raw).replace("\r", "\n")
+    text = re.sub(r"\s*\n\s*", " ", text)
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    return text.replace("|", "｜")
+
+
+def _group_thousands(int_digits: str) -> str:
+    clean = int_digits.lstrip("0") or "0"
+    return f"{int(clean):,}"
+
+
+def _fix_misaligned_number_text(raw: str) -> str:
+    """将 PDF 抽表常见的空格/末尾标点错位数字整理为规范数字串。
+
+    典型脏数据：
+      - '130970743649 , , . 04' -> '130,970,743,649.04'
+      - '10499899845220,,,.'    -> '104,998,998,452.20'
+      - '-2394392805747),,,.'   -> '-23,943,928,057.47'
+      - '245.'                  -> '2.45'
+      - '001.%'                 -> '0.01'
+      - '13760456,,'            -> '13,760,456'
+    """
+    s = raw.strip()
+    if not s:
+        return s
+
+    neg = ("-" in s) or ("−" in s) or ("(" in s) or (")" in s)
+    work = s.replace("-", "").replace("−", "").replace("(", "").replace(")", "").strip()
+
+    # 1. 若有明确位于小数点后的数字（如 '130970743649 , , . 04'）
+    m_trailing = re.match(r"^([\d\s,]+)[,\s]*\.\s*(\d+)$", work)
+    if m_trailing:
+        digits_int = re.sub(r"\D", "", m_trailing.group(1))
+        dec = m_trailing.group(2).strip()
+        if digits_int and dec:
+            res = f"{_group_thousands(digits_int)}.{dec}"
+            return f"-{res}" if neg else res
+
+    # 2. 如果紧凑后本身就是合法数字
+    compact = re.sub(r"\s+", "", work)
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?", compact):
+        return f"-{compact}" if neg else compact
+
+    # 3. 标点被推到了末尾（含 '10499899845220,,,.' / '245.' / '001.' / '13760456,,'）
+    digits = re.sub(r"\D", "", work)
+    if not digits:
+        return s
+
+    if "." in work:
+        if len(digits) >= 3:
+            int_part, dec_part = digits[:-2], digits[-2:]
+            res = f"{_group_thousands(int_part)}.{dec_part}"
+        elif len(digits) == 2:
+            res = f"0.{digits}"
+        else:
+            res = f"0.0{digits}"
+        return f"-{res}" if neg else res
+
+    res = _group_thousands(digits)
+    return f"-{res}" if neg else res
+
+
+def safe_fix_number(text: str) -> str:
+    """安全修复错位数字；正常数字（含四位小数）原样保留。"""
+    s = clean_cell_text(text)
+    if not s or s in ("-", "--", "—", "——", "/", "N/A", "不适用", "不適用"):
+        return s
+    s = s.translate(str.maketrans("０１２３４５６７８９，．－−％（）", "0123456789,.--%()"))
+    # 剥除数字结尾脚注标号，如 12345(1)
+    s = re.sub(r"(?<=\d)\([1-9]\d*\)(?=\s|$)", "", s)
+
+    if not re.search(r"\d", s) or not re.fullmatch(r"[\d\s\(\),\.¥￥\$%\+\-]+", s):
+        return s
+
+    percent = "%" in s
+    neg = ("-" in s) or ("(" in s) or (")" in s)
+    core = s.replace("%", "").replace("¥", "").replace("￥", "").replace("$", "").strip()
+    core_no_sign = core.replace("+", "").replace("-", "").replace("(", "").replace(")", "").strip()
+
+    normal = core_no_sign.replace(",", "")
+    if re.fullmatch(r"\d+(?:\.\d+)?", core_no_sign) or (
+        re.fullmatch(r"\d+(?:\.\d+)?", normal)
+        and ("," not in core_no_sign or re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", core_no_sign))
+    ):
+        fixed = f"-{core_no_sign}" if neg else core_no_sign
+    else:
+        fixed = _fix_misaligned_number_text(core)
+
+    if neg and not fixed.startswith("-"):
+        fixed = "-" + fixed.lstrip("+")
+    if percent and not fixed.endswith("%"):
+        fixed += "%"
+    return fixed
+
+
+def _normalize_for_lookup(text: str) -> str:
+    text = text.translate(str.maketrans("０１２３４５６７８９，．－％", "0123456789,.-%"))
+    return re.sub(r"\s+", "", text)
+
+
+def _alternate_decimal_candidates(raw: str) -> List[str]:
+    text = clean_cell_text(raw)
+    if "." not in text and "．" not in text:
+        return []
+    digits = "".join(re.findall(r"\d", text))
+    if len(digits) < 3:
+        return []
+    negative = "(" in text or ")" in text or "-" in text or "－" in text
+    percent = "%" in text or "％" in text
+    candidates: List[str] = []
+    for split_at in range(1, len(digits)):
+        int_part, decimal_part = digits[:split_at], digits[split_at:]
+        if not decimal_part:
+            continue
+        grouped_int = f"{int(int_part):,}"
+        val = ("-" if negative else "") + grouped_int + "." + decimal_part
+        if percent:
+            val += "%"
+        candidates.append(val)
+    return candidates
+
+
+def verify_number_cell_against_corpus(
+    cell_value: str, norm_corpus: str
+) -> Tuple[str, bool, bool]:
+    """用页面文本核对数字格，返回 (最终值, 是否数字核对, 是否无法核实而清空)。"""
+    if not cell_value or not norm_corpus:
+        return cell_value, False, False
+    if not re.fullmatch(r"[+-]?\d[\d,]*(?:\.\d+)?%?", cell_value):
+        return cell_value, False, False
+    if len(re.sub(r"[^0-9]", "", cell_value)) < 3:
+        return cell_value, True, False
+
+    unsigned = cell_value.lstrip("+-")
+    candidates = {
+        cell_value,
+        cell_value.replace(",", ""),
+        unsigned,
+        unsigned.replace(",", ""),
+        cell_value.rstrip("%"),
+        cell_value.rstrip("%").replace(",", ""),
+        unsigned.rstrip("%"),
+        unsigned.rstrip("%").replace(",", ""),
+    }
+    corpus_no_comma = norm_corpus.replace(",", "")
+    for cand in candidates:
+        if cand and (cand in norm_corpus or cand in corpus_no_comma):
+            return cell_value, True, False
+
+    if "." in cell_value:
+        int_part = unsigned.split(".")[0].replace(",", "")
+        if len(int_part) >= 4 and int_part in corpus_no_comma:
+            return cell_value, True, False
+    return "", True, True
+
+
+def _rect_overlap_ratio(
+    block_bbox: Tuple[float, float, float, float],
+    table_bbox: Tuple[float, float, float, float],
+) -> float:
+    bx0, by0, bx1, by1 = block_bbox
+    tx0, ty0, tx1, ty1 = table_bbox
+    area = max(0.0, bx1 - bx0) * max(0.0, by1 - by0)
+    if area <= 0:
+        return 0.0
+    ix0, iy0 = max(bx0, tx0 - 2), max(by0, ty0 - 2)
+    ix1, iy1 = min(bx1, tx1 + 2), min(by1, ty1 + 2)
+    return max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0) / area
+
+
+def _extract_text_above_bbox(
+    text_blocks: Sequence[Tuple[float, float, float, float, str]],
+    table_bbox: Tuple[float, float, float, float],
+    max_vertical_gap: float = 120.0,
+) -> str:
+    ty0 = table_bbox[1]
+    above = []
+    for _, by0, _, by1, text in text_blocks:
+        if by1 <= ty0 + 4 and ty0 - by1 <= max_vertical_gap:
+            above.append((by0, text.strip()))
+    above.sort(key=lambda x: x[0])
+    return "\n".join(text for _, text in above if text)
+
+
+def _pad_row(row: Sequence[str], target_cols: int) -> List[str]:
+    values = list(row[:target_cols])
+    return values + [""] * (target_cols - len(values))
+
+
+def _clean_raw_table_matrix(raw_matrix: Sequence[Sequence[Optional[str]]]) -> List[List[str]]:
+    rows = []
+    for raw_row in raw_matrix:
+        row = [clean_cell_text(cell) for cell in raw_row]
+        if any(row):
+            rows.append(row)
+    if not rows:
+        return []
+    max_cols = max(len(row) for row in rows)
+    rows = [_pad_row(row, max_cols) for row in rows]
+    keep = [col for col in range(max_cols) if any(row[col] for row in rows)]
+    return [[row[col] for col in keep] for row in rows] if keep else []
+
+
+def _detect_table_name(
+    above_text: str,
+    headers: Sequence[str],
+    first_rows: Sequence[Sequence[str]],
+    rules: TableRuleSet,
+) -> str:
+    combined = "\n".join(
+        [
+            above_text,
+            " ".join(headers),
+            " ".join(" ".join(row) for row in first_rows[:2]),
+        ]
+    )
+    for name, keywords in rules.table_type_rules:
+        if any(kw in combined for kw in keywords):
+            return name
+    lines = [line.strip() for line in above_text.splitlines() if line.strip()]
+    for line in reversed(lines[-4:]):
+        if any(w in line for w in ("单位", "單位", "币种", "幣種")):
+            continue
+        if re.search(r"[\u4e00-\u9fffA-Za-z]", line) and 3 <= len(line) <= 40:
+            return line
+    return "未命名表格"
+
+
+def _detect_unit(
+    above_text: str,
+    page_full_text: str,
+    rules: TableRuleSet,
+    last_known_unit: str = "未标注",
+) -> str:
+    for scope in (above_text, page_full_text):
+        match = rules.unit_explicit_re.search(scope or "")
+        if match:
+            unit = re.split(r"\s{2,}|币种|幣種|（注|\(注", match.group(1).strip())[0]
+            unit = unit.strip(" ：:()（）")
+            if unit:
+                return unit
+    if rules.unit_fallback_re is not None:
+        for scope in (above_text, page_full_text):
+            match = rules.unit_fallback_re.search(scope or "")
+            if match:
+                return match.group(1)
+    return last_known_unit
+
+
+def _has_new_section_title(above_text: str, rules: TableRuleSet) -> bool:
+    for line in above_text.splitlines():
+        line = line.strip()
+        if not line or re.fullmatch(r"-?\s*\d+\s*-?", line):
+            continue
+        if any(pat.search(line) for pat in rules.new_section_patterns):
+            return True
+    return False
+
+
+def _row_looks_like_header(row: Sequence[str], rules: TableRuleSet) -> bool:
+    joined = " ".join(row)
+    hits = sum(1 for kw in rules.header_hint_keywords if kw in joined)
+    if hits >= 2:
+        return True
+    non_empty = [c for c in row if c.strip()]
+    num_cells = sum(1 for c in non_empty if re.search(r"\d{3,}", c))
+    return hits >= 1 and len(non_empty) >= 3 and num_cells == 0
+
+
+def _contains_primary_guard(rows: Sequence[Sequence[str]], rules: TableRuleSet) -> bool:
+    sample = " ".join(" ".join(r) for r in rows[:3])
+    return any(kw in sample for kw in rules.primary_guard_keywords)
+
+
+def can_inherit_header(
+    prev_table: Optional[ParsedTable],
+    curr_page_num: int,
+    curr_table_index_on_page: int,
+    curr_bbox: Tuple[float, float, float, float],
+    page_height: float,
+    above_text: str,
+    curr_rows: Sequence[Sequence[str]],
+    rules: TableRuleSet,
+) -> bool:
+    if prev_table is None or not prev_table.headers or not curr_rows:
+        return False
+    if curr_page_num != prev_table.page_num + 1 or curr_table_index_on_page != 0:
+        return False
+    if page_height > 0 and curr_bbox[1] > page_height * CONTINUATION_TOP_RATIO:
+        return False
+    if _has_new_section_title(above_text, rules):
+        return False
+    current_cols = max(len(r) for r in curr_rows)
+    if abs(current_cols - len(prev_table.headers)) > 1:
+        return False
+    if _contains_primary_guard(curr_rows, rules) or _row_looks_like_header(curr_rows[0], rules):
+        return False
+    return True
+
+
+def extract_pdf_pages(
+    pdf_path: str | Path,
+    doc_label: str = "",
+    table_rules: Optional[TableRuleSet] = None,
+) -> List[ParsedPage]:
+    """解析任意 PDF 为带正文与保真 Markdown 表格的 ParsedPage 列表。"""
+    pdf_path = Path(pdf_path)
+    rules = table_rules or TableRuleSet()
+    results: List[ParsedPage] = []
+
+    doc = pymupdf.open(str(pdf_path))
+    last_table_of_prev_page: Optional[ParsedTable] = None
+    last_known_unit = "未标注"
+    prev_page_text = ""
+
+    try:
+        for page_index in range(len(doc)):
+            page_num = page_index + 1
+            page = doc[page_index]
+            try:
+                page_full_text = page.get_text("text") or ""
+            except Exception:
+                page_full_text = ""
+
+            text_blocks: List[Tuple[float, float, float, float, str]] = []
+            try:
+                for block in page.get_text("blocks") or []:
+                    if len(block) >= 7 and block[6] == 0 and str(block[4]).strip():
+                        text_blocks.append(
+                            (
+                                float(block[0]),
+                                float(block[1]),
+                                float(block[2]),
+                                float(block[3]),
+                                str(block[4]).strip(),
+                            )
+                        )
+            except Exception:
+                pass
+            text_blocks.sort(key=lambda item: (round(item[1], 1), round(item[0], 1)))
+
+            found_tables = []
+            try:
+                finder = page.find_tables()
+                found_tables = list(finder.tables) if finder else []
+            except Exception:
+                # 某些异常字体/结构页在原生 find_tables 下可能失败，降级为仅文本解析
+                found_tables = []
+
+            found_tables.sort(key=lambda t: (float(t.bbox[1]), float(t.bbox[0])))
+            norm_corpus = _normalize_for_lookup(page_full_text + "\n" + prev_page_text)
+            page_tables: List[ParsedTable] = []
+            valid_bboxes: List[Tuple[float, float, float, float]] = []
+
+            for table in found_tables:
+                try:
+                    matrix = _clean_raw_table_matrix(table.extract())
+                except Exception:
+                    continue
+                if len(matrix) < MIN_TABLE_ROWS or max(len(r) for r in matrix) < MIN_TABLE_COLS:
+                    continue
+
+                bbox = (
+                    float(table.bbox[0]),
+                    float(table.bbox[1]),
+                    float(table.bbox[2]),
+                    float(table.bbox[3]),
+                )
+                above_text = _extract_text_above_bbox(text_blocks, bbox)
+                inherited = can_inherit_header(
+                    last_table_of_prev_page,
+                    page_num,
+                    len(page_tables),
+                    bbox,
+                    float(page.rect.height),
+                    above_text,
+                    matrix,
+                    rules,
+                )
+
+                if inherited and last_table_of_prev_page is not None:
+                    headers = list(last_table_of_prev_page.headers)
+                    data_rows = matrix
+                    base_name = last_table_of_prev_page.table_name.replace("（续表）", "")
+                    table_name = f"{base_name}（续表）"
+                    unit = last_table_of_prev_page.unit
+                else:
+                    headers, data_rows = matrix[0], matrix[1:]
+                    table_name = _detect_table_name(above_text, headers, data_rows, rules)
+                    unit = _detect_unit(above_text, page_full_text, rules, last_known_unit)
+                    if unit != "未标注":
+                        last_known_unit = unit
+
+                cleaned_rows: List[List[str]] = []
+                verified = 0
+                cleared = 0
+                for row in data_rows:
+                    new_row: List[str] = []
+                    for cell in row:
+                        fixed = safe_fix_number(cell)
+                        val, was_num, was_cleared = verify_number_cell_against_corpus(
+                            fixed, norm_corpus
+                        )
+                        if was_cleared:
+                            for cand in _alternate_decimal_candidates(cell):
+                                alt_val, _, alt_cleared = verify_number_cell_against_corpus(
+                                    cand, norm_corpus
+                                )
+                                if not alt_cleared and alt_val:
+                                    val, was_cleared = alt_val, False
+                                    break
+                        verified += int(was_num)
+                        cleared += int(was_cleared)
+                        new_row.append(val)
+                    cleaned_rows.append(new_row)
+
+                parsed_table = ParsedTable(
+                    doc_label=doc_label,
+                    page_num=page_num,
+                    table_index=len(page_tables),
+                    table_name=table_name,
+                    unit=unit,
+                    bbox=bbox,
+                    headers=headers,
+                    rows=cleaned_rows,
+                    inherited_header=inherited,
+                    verified_num_cells=verified,
+                    cleared_num_cells=cleared,
+                )
+                page_tables.append(parsed_table)
+                valid_bboxes.append(bbox)
+
+            clean_lines = [
+                block[4]
+                for block in text_blocks
+                if not any(
+                    _rect_overlap_ratio(block[:4], tb) >= BBOX_OVERLAP_THRESHOLD
+                    for tb in valid_bboxes
+                )
+            ]
+            clean_text = "\n".join(clean_lines).strip()
+            if not clean_text and not page_tables and page_full_text.strip():
+                clean_text = page_full_text.strip()
+
+            results.append(
+                ParsedPage(
+                    page_num=page_num,
+                    raw_text=page_full_text,
+                    clean_text=clean_text,
+                    tables=page_tables,
+                )
+            )
+            last_table_of_prev_page = page_tables[-1] if page_tables else None
+            prev_page_text = page_full_text
+    finally:
+        doc.close()
+
+    return results
