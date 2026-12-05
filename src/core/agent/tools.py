@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
-"""通用 Tool Registry 与底座内置工具（100% 领域无关）。"""
+"""通用 Tool Registry 与底座内置工具（100% 领域无关，领域提示与路由由插件动态注入）。"""
 from __future__ import annotations
 
 import asyncio
 import json
 import time
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional
 
 from src.core.retrieval import HybridRetriever, RetrievalMode
 from src.core.storage import SQLiteStore
+
+if TYPE_CHECKING:
+    from src.core.domain import DomainPlugin
 
 ToolHandler = Callable[[Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
@@ -102,8 +105,19 @@ def build_core_tools(
     sqlite_store: SQLiteStore,
     hybrid_retriever: HybridRetriever,
     default_mode: RetrievalMode = "hybrid",
+    plugin: Optional["DomainPlugin"] = None,
 ) -> List[ToolSpec]:
     """构建通用底座自带的两个核心工具：rag_search 与 list_documents。"""
+    filter_hint = (
+        plugin.get_filter_hint()
+        if plugin is not None
+        else '可选元数据精确过滤条件字典，例如 {"doc_label": "示例文档"}'
+    )
+    list_docs_hint = (
+        plugin.get_list_documents_hint()
+        if plugin is not None
+        else "列出当前知识库中所有已入库的文档清单、页数和元数据，用于确认数据覆盖范围。"
+    )
 
     async def _handle_rag_search(args: Dict[str, Any]) -> Dict[str, Any]:
         query = str(args.get("query") or "").strip()
@@ -113,7 +127,19 @@ def build_core_tools(
         filters = args.get("filters")
         if filters is not None and not isinstance(filters, dict):
             return {"ok": False, "error": "filters 必须为对象（键值对字典）"}
-        clean_filters = {k: v for k, v in (filters or {}).items() if v not in (None, "")} or None
+        explicit_filters = {
+            k: v for k, v in (filters or {}).items() if v not in (None, "")
+        }
+
+        # 若调用方未显式传 filters，由当前领域插件尝试确定性推导过滤条件
+        auto_filters: Dict[str, Any] = {}
+        if not explicit_filters and plugin is not None:
+            try:
+                auto_filters = plugin.extract_query_filters(query, sqlite_store) or {}
+            except Exception:
+                auto_filters = {}
+
+        effective_filters = explicit_filters or auto_filters or None
         mode = args.get("mode") or default_mode
         if mode not in ("dense", "bm25", "hybrid", "hybrid_rerank"):
             mode = default_mode
@@ -122,11 +148,27 @@ def build_core_tools(
             hybrid_retriever.search,
             query,
             top_k=top_k,
-            filters=clean_filters,
+            filters=effective_filters,
             mode=mode,
             expand_parent=True,
         )
-        # 若严格过滤未命中，自动做一次去掉 filters 的兜底提示（不擅自混入错误实体）
+
+        # 严格兑现降级策略：当带过滤条件检索零命中时，自动放宽过滤重检并显式上报
+        filter_fallback = False
+        dropped_filters: Dict[str, Any] = {}
+        if not hits and effective_filters:
+            dropped_filters = dict(effective_filters)
+            effective_filters = None
+            filter_fallback = True
+            hits = await asyncio.to_thread(
+                hybrid_retriever.search,
+                query,
+                top_k=top_k,
+                filters=None,
+                mode=mode,
+                expand_parent=True,
+            )
+
         snippets: List[Dict[str, Any]] = []
         sources: List[Dict[str, Any]] = []
         for idx, h in enumerate(hits, 1):
@@ -153,15 +195,26 @@ def build_core_tools(
                     "metadata": h.metadata,
                 }
             )
-        return {
+
+        res: Dict[str, Any] = {
             "ok": True,
             "query": query,
-            "filters": clean_filters or {},
+            "filters": effective_filters or {},
+            "auto_filters_applied": bool(auto_filters and not explicit_filters and not filter_fallback),
+            "filter_fallback": filter_fallback,
             "mode": mode,
+            "rerank_degraded": any(getattr(h, "rerank_degraded", False) for h in hits),
             "count": len(snippets),
             "snippets": snippets,
             "_sources": sources,
         }
+        if filter_fallback:
+            res["dropped_filters"] = dropped_filters
+            res["fallback_note"] = (
+                f"过滤条件 {dropped_filters} 下未命中任何片段，已自动放宽过滤在全库重检，"
+                "请仔细核对返回来源是否与提问目标一致。"
+            )
+        return res
 
     async def _handle_list_documents(args: Dict[str, Any]) -> Dict[str, Any]:
         docs = sqlite_store.list_documents()
@@ -183,7 +236,7 @@ def build_core_tools(
             name="rag_search",
             description=(
                 "在已入库文档知识库中执行混合检索（Dense 向量 + BM25 关键词 + RRF 融合 + 父块上下文扩展），"
-                "返回带页码与来源标签的原文及完整表格片段。适用于查询文本事实、风险说明、业务介绍、附注细节等。"
+                "返回带页码与来源标签的原文及完整表格片段。适用于查询文档正文事实、条款说明、表格细节与附注等。"
             ),
             parameters={
                 "type": "object",
@@ -199,10 +252,7 @@ def build_core_tools(
                     },
                     "filters": {
                         "type": "object",
-                        "description": (
-                            "可选元数据精确过滤条件字典，例如按股票代码和报告期过滤："
-                            '{"stock_code": "600519", "period": "2025A"}'
-                        ),
+                        "description": filter_hint,
                     },
                 },
                 "required": ["query"],
@@ -211,7 +261,7 @@ def build_core_tools(
         ),
         ToolSpec(
             name="list_documents",
-            description="列出当前知识库中所有已入库的文档清单、页数和元数据（如股票代码、公司名、报告期），用于确认数据覆盖范围。",
+            description=list_docs_hint,
             parameters={
                 "type": "object",
                 "properties": {

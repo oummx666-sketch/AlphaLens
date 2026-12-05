@@ -345,22 +345,28 @@ def _extract_text_only_pages(pdf_path: Path) -> List[ParsedPage]:
     return results
 
 
-def _apply_low_cpu_policy() -> None:
-    """将 PDF 解析子进程设为低于正常优先级并限制最多使用 2 个逻辑核，防止占满前台 CPU。"""
-    try:
-        import os
+def _apply_optional_worker_resource_policy() -> None:
+    """按需应用解析子进程调度策略（由环境变量控制，默认不干预系统 CPU 调度，跨平台兼容 Linux/Docker）。"""
+    import os
 
+    if os.environ.get("ALPHALENS_PARSE_LOW_PRIORITY", "").strip().lower() not in (
+        "1",
+        "true",
+        "yes",
+    ):
+        return
+    try:
         if os.name == "nt":
             import ctypes
 
             kernel32 = ctypes.windll.kernel32
             handle = kernel32.GetCurrentProcess()
-            BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
-            kernel32.SetPriorityClass(handle, BELOW_NORMAL_PRIORITY_CLASS)
-            # 绑定到最多 2 个逻辑核（如 16 线程机器上物理上限 <= 12.5% CPU）
-            cpu_cnt = os.cpu_count() or 4
-            if cpu_cnt >= 4:
-                kernel32.SetProcessAffinityMask(handle, ctypes.c_size_t(0b11))
+            kernel32.SetPriorityClass(handle, 0x00004000)  # BELOW_NORMAL_PRIORITY_CLASS
+            raw_mask = os.environ.get("ALPHALENS_PARSE_CPU_MASK", "").strip()
+            if raw_mask:
+                kernel32.SetProcessAffinityMask(handle, ctypes.c_size_t(int(raw_mask, 0)))
+        elif hasattr(os, "nice"):
+            os.nice(10)
     except Exception:
         pass
 
@@ -372,7 +378,7 @@ def _worker_extract_pdf(
     max_table_pages: int,
     result_queue: "multiprocessing.Queue[Any]",
 ) -> None:
-    _apply_low_cpu_policy()
+    _apply_optional_worker_resource_policy()
     try:
         pages = _extract_pdf_pages_inproc(
             Path(pdf_path_str),

@@ -99,6 +99,7 @@ async def test_agent_parallel_tools_self_correction_and_multi_turn_memory(tmp_pa
             memory=memory,
             sqlite_store=store,
             max_steps=5,
+            enable_query_rewrite=True,
         )
 
         r1 = await engine.run("哪家亏损？算净利率并查茅台风险", session_id="s_demo", domain="finance")

@@ -1,22 +1,25 @@
 # -*- coding: utf-8 -*-
-"""FastAPI 异步后端服务：SSE 流式问答、拖拽上传入库、多期财务看板、会话历史与 Trace 监控。"""
+"""FastAPI 异步后端服务：真流式 SSE 问答、非阻塞上传与后台任务、插件动态路由与 Trace 监控。"""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional, Set
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from src.core.config import PROJECT_ROOT
+from src.core.config import PROJECT_ROOT, get_settings
+from src.domains.registry import create_default_plugins
 
 from .deps import AppContainer
-from .schemas import ChatRequest, HealthResponse, UploadResponse
+from .schemas import AsyncUploadResponse, ChatRequest, HealthResponse, UploadResponse
 
 # DeepSeek 公开估算费率（仅作前端成本观测参考，单位：元/百万 token）
 _EST_PROMPT_CNY_PER_M = 2.0
@@ -43,12 +46,51 @@ def _estimate_cost_cny(prompt_tokens: int, completion_tokens: int) -> float:
     return round(cost, 5)
 
 
+async def _save_upload_with_limit(
+    file: UploadFile, dest_path: Path, max_bytes: int
+) -> int:
+    """流式分块落盘并严格执行体积上限，避免超大上传把整个文件读爆内存。"""
+    tmp_path = dest_path.with_suffix(dest_path.suffix + f".{uuid.uuid4().hex[:8]}.part")
+    total = 0
+    try:
+        with open(tmp_path, "wb") as out:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"上传文件超过上限（最大允许 {max_bytes // (1024 * 1024)} MB）",
+                    )
+                out.write(chunk)
+        if total == 0:
+            raise HTTPException(status_code=400, detail="上传文件为空")
+        tmp_path.replace(dest_path)
+        return total
+    except Exception:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+
+
 def create_app(container: Optional[AppContainer] = None) -> FastAPI:
-    """FastAPI 应用工厂，允许测试注入独立容器而不触碰生产本地存储。"""
+    """FastAPI 应用工厂，允许测试注入独立容器与自定义插件而不触碰生产本地存储。"""
     owns_container = container is None
     state_holder: Dict[str, AppContainer] = {}
+    bg_tasks: Set[asyncio.Task[Any]] = set()
     if container is not None:
         state_holder["container"] = container
+
+    base_settings = container.settings if container is not None else get_settings()
+    raw_origins = [
+        o.strip() for o in (base_settings.cors_origins or "").split(",") if o.strip()
+    ]
+    allow_all = "*" in raw_origins or not raw_origins
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -57,19 +99,21 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         try:
             yield
         finally:
+            for t in list(bg_tasks):
+                t.cancel()
             if owns_container and "container" in state_holder:
                 await state_holder["container"].close()
 
     app = FastAPI(
         title="AlphaLens API",
-        version="0.3.0",
-        description="基于原生 Function Calling 与混合检索的多期财报智能分析平台",
+        version="0.5.0",
+        description="基于原生 Function Calling 与混合检索的可插拔文档智能分析平台",
         lifespan=lifespan,
     )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
+        allow_origins=["*"] if allow_all else raw_origins,
+        allow_credentials=False if allow_all else True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -91,7 +135,18 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             documents=st["documents"],
             searchable_chunks=st["searchable_chunks"],
             qdrant_points=c.vector_store.count(),
+            plugins=list(c.plugins.keys()),
         )
+
+    @app.get("/api/plugins")
+    async def list_plugins() -> Dict[str, Any]:
+        c = _ctx()
+        return {
+            "plugins": [
+                {"name": p.name, "description": p.description}
+                for p in c.plugins.values()
+            ]
+        }
 
     @app.get("/api/stats")
     async def get_stats() -> Dict[str, Any]:
@@ -101,10 +156,21 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         sessions = c.sqlite_store.list_sessions(limit=500)
         ok_traces = [t for t in traces if t["status"] == "ok"]
         latencies = sorted(float(t["total_latency_ms"]) for t in traces)
+        ttfts = sorted(
+            float(t.get("ttft_ms") or 0.0)
+            for t in ok_traces
+            if float(t.get("ttft_ms") or 0.0) > 0
+        )
         avg_ms = round(sum(latencies) / len(latencies), 1) if latencies else 0.0
         p95_ms = (
             round(latencies[min(len(latencies) - 1, int(len(latencies) * 0.95))], 1)
             if latencies
+            else 0.0
+        )
+        avg_ttft = round(sum(ttfts) / len(ttfts), 1) if ttfts else 0.0
+        p95_ttft = (
+            round(ttfts[min(len(ttfts) - 1, int(len(ttfts) * 0.95))], 1)
+            if ttfts
             else 0.0
         )
         p_tokens = sum(int(t["prompt_tokens"]) for t in traces)
@@ -122,6 +188,8 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             else 100.0,
             "avg_latency_ms": avg_ms,
             "p95_latency_ms": p95_ms,
+            "avg_ttft_ms": avg_ttft,
+            "p95_ttft_ms": p95_ttft,
             "prompt_tokens": p_tokens,
             "completion_tokens": c_tokens,
             "total_tokens": p_tokens + c_tokens,
@@ -131,10 +199,15 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             "embedding_model": c.embedder.model_name,
         }
 
-    # ---------- 1. SSE 流式多步 Agent 问答 ----------
+    # ---------- 1. 真流式 SSE 多步 Agent 问答 ----------
     @app.post("/api/chat/stream")
     async def chat_stream(req: ChatRequest) -> StreamingResponse:
         c = _ctx()
+        if req.domain not in c.plugins:
+            raise HTTPException(
+                status_code=400,
+                detail=f"不支持的领域插件 '{req.domain}'，可用插件: {list(c.plugins.keys())}",
+            )
         agent = c.build_agent(domain=req.domain, mode=req.mode)
 
         async def _event_generator() -> AsyncIterator[str]:
@@ -175,42 +248,28 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         msgs = c.sqlite_store.get_messages(session_id)
         return {"session": sess, "messages": msgs}
 
-    # ---------- 3. 文档知识库与拖拽上传增量入库 ----------
+    # ---------- 3. 文档知识库与非阻塞增量入库（支持同步等待与后台任务两种模式） ----------
     @app.get("/api/documents")
     async def list_documents() -> Dict[str, Any]:
         c = _ctx()
         docs = c.sqlite_store.list_documents()
         return {"total": len(docs), "documents": docs}
 
-    @app.post("/api/documents/upload", response_model=UploadResponse)
-    async def upload_document(
-        file: UploadFile = File(...),
-        domain: str = Form(default="finance"),
-        force: bool = Form(default=False),
-        skip_structured: bool = Form(default=False),
+    async def _run_ingest_pipeline(
+        c: AppContainer,
+        dest_path: Path,
+        domain: str,
+        force: bool,
+        skip_structured: bool,
     ) -> UploadResponse:
-        if domain not in ("finance", "general"):
-            raise HTTPException(status_code=400, detail="domain 仅支持 finance 或 general")
-        raw_name = file.filename or "document.pdf"
-        if not raw_name.lower().endswith(".pdf"):
-            raise HTTPException(status_code=400, detail="仅支持上传 PDF 文件")
-
-        c = _ctx()
-        safe_name = _safe_filename(raw_name)
-        dest_path = c.upload_dir / safe_name
-
-        content = await file.read()
-        if not content:
-            raise HTTPException(status_code=400, detail="上传文件为空")
-
         async with c.ingest_lock:
-            dest_path.write_bytes(content)
             pipeline = c.build_pipeline(domain=domain)
             res = await pipeline.ingest_pdf(
                 dest_path, force=force, skip_structured=skip_structured
             )
             if res.status in ("indexed", "updated"):
-                c.retriever.refresh_bm25()
+                # 增量更新该文档的 BM25 分块并在线程池执行，不阻塞事件循环
+                await asyncio.to_thread(c.retriever.upsert_bm25_for_doc, res.doc_id)
 
         return UploadResponse(
             doc_id=res.doc_id,
@@ -225,60 +284,95 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             plugin_result=res.plugin_result,
         )
 
-    # ---------- 4. 多期财务指标对比看板（严格 NULL 隔离，现场算净利率） ----------
-    @app.get("/api/finance/metrics")
-    async def get_finance_metrics(
-        period: Optional[str] = Query(default=None, description="按报告期过滤，如 2026Q3 或 2025A"),
-    ) -> Dict[str, Any]:
+    @app.post("/api/documents/upload", response_model=UploadResponse)
+    async def upload_document(
+        file: UploadFile = File(...),
+        domain: str = Form(default="finance"),
+        force: bool = Form(default=False),
+        skip_structured: bool = Form(default=False),
+    ) -> UploadResponse:
         c = _ctx()
-        periods_rows = c.sqlite_store.conn.execute(
-            "SELECT DISTINCT period FROM financial_metrics ORDER BY period DESC"
-        ).fetchall()
-        periods = [r["period"] for r in periods_rows]
+        if domain not in c.plugins:
+            raise HTTPException(
+                status_code=400,
+                detail=f"不支持的领域插件 '{domain}'，可用插件: {list(c.plugins.keys())}",
+            )
+        raw_name = file.filename or "document.pdf"
+        if not raw_name.lower().endswith(".pdf"):
+            raise HTTPException(status_code=400, detail="仅支持上传 PDF 文件")
 
-        if period and period != "ALL":
-            rows = c.sqlite_store.conn.execute(
-                """
-                SELECT stock_code, period, company_name, report_type,
-                       revenue_yi, revenue_yoy, net_profit_yi, net_profit_yoy,
-                       deducted_profit_yi, cashflow_yi, total_assets_yi, roe, eps,
-                       extraction_source, updated_at
-                FROM financial_metrics
-                WHERE period = ?
-                ORDER BY revenue_yi DESC NULLS LAST
-                """,
-                (period,),
-            ).fetchall()
-        else:
-            rows = c.sqlite_store.conn.execute(
-                """
-                SELECT stock_code, period, company_name, report_type,
-                       revenue_yi, revenue_yoy, net_profit_yi, net_profit_yoy,
-                       deducted_profit_yi, cashflow_yi, total_assets_yi, roe, eps,
-                       extraction_source, updated_at
-                FROM financial_metrics
-                ORDER BY period DESC, revenue_yi DESC NULLS LAST
-                """
-            ).fetchall()
+        safe_name = _safe_filename(raw_name)
+        dest_path = c.upload_dir / safe_name
+        max_bytes = max(1, int(c.settings.max_upload_mb)) * 1024 * 1024
+        await _save_upload_with_limit(file, dest_path, max_bytes)
+        return await _run_ingest_pipeline(c, dest_path, domain, force, skip_structured)
 
-        items: List[Dict[str, Any]] = []
-        for r in rows:
-            d = dict(r)
-            rev = d.get("revenue_yi")
-            np_ = d.get("net_profit_yi")
-            # 严格 NULL 隔离：绝不用 COALESCE(..., 0)，任一为 None 或营收 <= 0 时净利率保持 None
-            if rev is not None and np_ is not None and rev > 0:
-                d["net_margin_pct"] = round(np_ * 100.0 / rev, 2)
-            else:
-                d["net_margin_pct"] = None
-            items.append(d)
+    @app.post("/api/documents/upload_async", status_code=202, response_model=AsyncUploadResponse)
+    async def upload_document_async(
+        file: UploadFile = File(...),
+        domain: str = Form(default="finance"),
+        force: bool = Form(default=False),
+        skip_structured: bool = Form(default=False),
+    ) -> AsyncUploadResponse:
+        """非阻塞后台上传接口：立即返回 job_id，通过 /api/jobs/{job_id} 轮询入库进度。"""
+        c = _ctx()
+        if domain not in c.plugins:
+            raise HTTPException(
+                status_code=400,
+                detail=f"不支持的领域插件 '{domain}'，可用插件: {list(c.plugins.keys())}",
+            )
+        raw_name = file.filename or "document.pdf"
+        if not raw_name.lower().endswith(".pdf"):
+            raise HTTPException(status_code=400, detail="仅支持上传 PDF 文件")
 
-        return {
-            "periods": periods,
-            "active_period": period or "ALL",
-            "total": len(items),
-            "items": items,
-        }
+        safe_name = _safe_filename(raw_name)
+        dest_path = c.upload_dir / safe_name
+        max_bytes = max(1, int(c.settings.max_upload_mb)) * 1024 * 1024
+        await _save_upload_with_limit(file, dest_path, max_bytes)
+
+        job_id = f"job_{uuid.uuid4().hex[:12]}"
+        c.sqlite_store.create_ingest_job(job_id, safe_name, domain)
+
+        async def _bg_worker() -> None:
+            c.sqlite_store.update_ingest_job(job_id, status="running")
+            try:
+                resp = await _run_ingest_pipeline(
+                    c, dest_path, domain, force, skip_structured
+                )
+                c.sqlite_store.update_ingest_job(
+                    job_id, status="done", result=resp.model_dump()
+                )
+            except Exception as exc:
+                c.sqlite_store.update_ingest_job(
+                    job_id,
+                    status="failed",
+                    error_message=f"{type(exc).__name__}: {exc}",
+                )
+
+        task = asyncio.create_task(_bg_worker())
+        bg_tasks.add(task)
+        task.add_done_callback(bg_tasks.discard)
+        return AsyncUploadResponse(
+            job_id=job_id,
+            file_name=safe_name,
+            domain=domain,
+            status="queued",
+        )
+
+    @app.get("/api/jobs/{job_id}")
+    async def get_ingest_job(job_id: str) -> Dict[str, Any]:
+        c = _ctx()
+        job = c.sqlite_store.get_ingest_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="入库任务不存在")
+        return job
+
+    # ---------- 4. 动态挂载各领域插件专属路由（底座零领域硬编码） ----------
+    route_plugins = (
+        container.plugins if container is not None else create_default_plugins()
+    )
+    for plugin in route_plugins.values():
+        plugin.register_routes(app, _ctx)
 
     # ---------- 5. Trace 可观测性监控 ----------
     @app.get("/api/traces")

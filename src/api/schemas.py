@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""FastAPI 请求与响应 Pydantic Schema 定义。"""
+"""FastAPI 请求与响应 Pydantic Schema 定义（领域无关，支持动态插件校验）。"""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000, description="用户提问")
     session_id: Optional[str] = Field(default=None, description="可选会话 ID，用于多轮对话")
-    domain: Literal["finance", "general"] = Field(default="finance", description="领域插件")
+    domain: str = Field(default="finance", min_length=1, max_length=40, description="领域插件名称")
     mode: Literal["dense", "bm25", "hybrid", "hybrid_rerank"] = Field(
         default="hybrid", description="检索模式"
     )
@@ -25,6 +25,7 @@ class HealthResponse(BaseModel):
     documents: int
     searchable_chunks: int
     qdrant_points: int
+    plugins: List[str] = Field(default_factory=list)
 
 
 class UploadResponse(BaseModel):
@@ -38,3 +39,10 @@ class UploadResponse(BaseModel):
     elapsed_ms: float
     metadata: Dict[str, Any] = Field(default_factory=dict)
     plugin_result: Dict[str, Any] = Field(default_factory=dict)
+
+
+class AsyncUploadResponse(BaseModel):
+    job_id: str
+    file_name: str
+    domain: str
+    status: str

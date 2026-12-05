@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""多轮会话记忆管理：持久化读写、滑动窗口、历史摘要压缩与 Query 改写。"""
+"""多轮会话记忆管理：持久化读写、滑动窗口、增量后台摘要压缩与可选 Query 改写。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -76,22 +76,29 @@ class ConversationMemory:
     async def maybe_compress_summary(
         self, session_id: str, llm_client: LLMClient
     ) -> Optional[str]:
-        """当消息总数明显超出滑动窗口时，将窗口外的早期对话压缩进 sessions.summary。"""
+        """增量摘要压缩：仅当窗口外新增未压缩消息达到 >= 4 条时触发，避免每轮重复压缩。"""
         all_msgs = self.sqlite_store.get_messages(session_id)
         window_size = self.window_turns * 2
-        if len(all_msgs) <= window_size + 4:
+        older_count = len(all_msgs) - window_size
+        if older_count < 4:
             return None
 
-        older = all_msgs[:-window_size]
         session = self.sqlite_store.get_session(session_id)
         prev_summary = (session.get("summary") or "") if session else ""
+        already_summarized = int((session or {}).get("summary_msg_count") or 0)
+        if older_count - already_summarized < 4:
+            return None
+
+        newly_aged = all_msgs[already_summarized:older_count]
+        if not newly_aged:
+            return None
 
         lines = [
             f"{'用户' if m['role'] == 'user' else '助手'}: {str(m['content'])[:300]}"
-            for m in older[-10:]
+            for m in newly_aged[-10:]
         ]
         prompt = (
-            "请把下面的历史对话浓缩为 150 字以内的简明摘要，重点保留提到过的实体名称、时间范围和核心数字结论：\n"
+            "请把下面的历史对话增量合入摘要，浓缩为 180 字以内的简明背景，重点保留实体名称、时间范围和核心数字结论：\n"
             + (f"原有摘要：{prev_summary}\n" if prev_summary else "")
             + "\n".join(lines)
         )
@@ -103,7 +110,9 @@ class ConversationMemory:
             )
             new_summary = (resp.content or "").strip()
             if new_summary:
-                self.sqlite_store.update_session_summary(session_id, new_summary)
+                self.sqlite_store.update_session_summary(
+                    session_id, new_summary, summarized_msg_count=older_count
+                )
                 return new_summary
         except Exception:
             pass

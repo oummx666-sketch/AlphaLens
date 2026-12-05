@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""FastAPI 全局运行时依赖容器（统一管理 SQLite/Qdrant/Embedder/Retriever/Agent 生命周期）。"""
+"""FastAPI 全局运行时依赖容器（通过插件注册表动态装配，零硬编码具体领域插件）。"""
 from __future__ import annotations
 
 import asyncio
@@ -13,6 +13,7 @@ from src.core.agent import (
     build_core_tools,
 )
 from src.core.config import PROJECT_ROOT, Settings, get_settings
+from src.core.domain import DomainPlugin
 from src.core.embeddings import BaseEmbedder, create_embedder
 from src.core.ingestion import IngestionPipeline
 from src.core.llm import LLMClient
@@ -23,13 +24,11 @@ from src.core.retrieval import (
     QdrantVectorStore,
 )
 from src.core.storage import SQLiteStore
-from src.domains.base import DomainPlugin, GeneralPlugin
-from src.domains.finance import FinancePlugin
-from src.domains.finance.extractor import ensure_finance_schema
+from src.domains.registry import create_default_plugins
 
 
 class AppContainer:
-    """进程级单例资源容器，支持测试环境注入自定义 Mock/内存实例。"""
+    """进程级单例资源容器，支持测试环境注入自定义 Mock/内存实例与外部领域插件。"""
 
     def __init__(
         self,
@@ -40,12 +39,17 @@ class AppContainer:
         embedder: Optional[BaseEmbedder] = None,
         llm_client: Optional[LLMClient] = None,
         upload_dir: Optional[Path] = None,
+        plugins: Optional[Dict[str, DomainPlugin]] = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.settings.ensure_dirs()
 
         self.sqlite_store = sqlite_store or SQLiteStore(self.settings.sqlite_path)
-        ensure_finance_schema(self.sqlite_store)
+        self.plugins: Dict[str, DomainPlugin] = (
+            dict(plugins) if plugins is not None else create_default_plugins()
+        )
+        for plugin in self.plugins.values():
+            plugin.ensure_schema(self.sqlite_store)
 
         self.vector_store = vector_store or QdrantVectorStore(
             path=self.settings.qdrant_path,
@@ -62,11 +66,6 @@ class AppContainer:
         )
         self.upload_dir = upload_dir or (PROJECT_ROOT / "data" / "uploads")
         self.upload_dir.mkdir(parents=True, exist_ok=True)
-
-        self.plugins: Dict[str, DomainPlugin] = {
-            "finance": FinancePlugin(),
-            "general": GeneralPlugin(),
-        }
 
         dict_paths = []
         for p in self.plugins.values():
@@ -100,9 +99,12 @@ class AppContainer:
         self.ingest_lock = asyncio.Lock()
 
     def get_plugin(self, domain: str) -> DomainPlugin:
-        if domain not in self.plugins:
-            raise ValueError(f"不支持的领域插件: {domain}")
-        return self.plugins[domain]
+        key = (domain or "").strip().lower()
+        if key not in self.plugins:
+            raise ValueError(
+                f"不支持的领域插件: {domain}，可用插件: {list(self.plugins.keys())}"
+            )
+        return self.plugins[key]
 
     def build_agent(self, domain: str = "finance", mode: str = "hybrid") -> AgentEngine:
         plugin = self.get_plugin(domain)
@@ -112,6 +114,7 @@ class AppContainer:
                 sqlite_store=self.sqlite_store,
                 hybrid_retriever=self.retriever,
                 default_mode=mode,  # type: ignore[arg-type]
+                plugin=plugin,
             )
         )
         registry.register_many(plugin.get_tools(self.sqlite_store, self.retriever))
@@ -122,6 +125,7 @@ class AppContainer:
             sqlite_store=self.sqlite_store,
             system_prompt_addon=plugin.get_system_prompt_addon(),
             max_steps=self.settings.agent_max_steps,
+            enable_query_rewrite=self.settings.enable_query_rewrite,
         )
 
     def build_pipeline(self, domain: str = "finance") -> IngestionPipeline:

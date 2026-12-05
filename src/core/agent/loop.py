@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""原生 OpenAI Function Calling 手写多步规划循环（支持并行 Tool Call 与 SSE 事件流）。"""
+"""原生 OpenAI Function Calling 手写多步规划循环（真流式 SSE + TTFT 埋点 + 并行 Tool Call + 后台摘要）。"""
 from __future__ import annotations
 
 import asyncio
@@ -7,9 +7,9 @@ import json
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional, Set
 
-from src.core.llm import LLMClient, TokenUsage
+from src.core.llm import LLMClient, LLMResponse, TokenUsage
 from src.core.storage import SQLiteStore
 
 from .memory import ConversationMemory
@@ -21,7 +21,7 @@ BASE_SYSTEM_PROMPT = """你是 AlphaLens 智能分析助手。请通过调用可
 1. 严禁编造数据或凭记忆回答具体文档数字；必须基于工具返回结果作答。
 2. 面对多步骤或复合问题时，合理规划工具调用顺序；互不依赖的查询可以在同一轮并行发起多个工具调用。
 3. 如果某工具返回报错，仔细阅读错误信息并在下一轮修正参数后重试，不要直接放弃。
-4. 回答中每一个关键结论都需注明来源文档与页码（或 SQL/计算依据）。
+4. 回答中每一个关键结论都需注明来源文档与页码（或工具/计算依据）。
 5. 如果检索与数据库均找不到相关依据，直接说明资料中未披露，绝不臆测。"""
 
 
@@ -46,6 +46,7 @@ class AgentResult:
     sources: List[Dict[str, Any]] = field(default_factory=list)
     usage: TokenUsage = field(default_factory=TokenUsage)
     latency_ms: float = 0.0
+    ttft_ms: float = 0.0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -58,6 +59,7 @@ class AgentResult:
             "sources": self.sources,
             "usage": asdict(self.usage),
             "latency_ms": self.latency_ms,
+            "ttft_ms": self.ttft_ms,
         }
 
 
@@ -68,16 +70,50 @@ def _merge_usage(acc: TokenUsage, delta: TokenUsage) -> None:
 
 
 def _build_tool_message_payload(raw_result: Dict[str, Any], max_chars: int = 7500) -> str:
-    """剔除内部 _sources 字段后序列化为紧凑 JSON 喂回模型，防止单次返回撑爆上下文。"""
-    clean = {k: v for k, v in raw_result.items() if not k.startswith("_")}
+    """剔除内部 _sources 字段并以结构化方式裁剪体积，确保喂回模型的永远是 100% 合法 JSON。"""
+    clean: Dict[str, Any] = {
+        k: v for k, v in raw_result.items() if not k.startswith("_")
+    }
     text = json.dumps(clean, ensure_ascii=False)
-    if len(text) > max_chars:
-        text = text[:max_chars] + "...(已截断)"
-    return text
+    if len(text) <= max_chars:
+        return text
+
+    # 第 1 级裁剪：按比例缩减列表元素中的长文本字段（如 snippets[].text）
+    shrunk = json.loads(text)
+    for list_key in ("snippets", "rows", "documents", "items"):
+        val = shrunk.get(list_key)
+        if not isinstance(val, list) or not val:
+            continue
+        for item in val:
+            if isinstance(item, dict) and isinstance(item.get("text"), str) and len(item["text"]) > 600:
+                item["text"] = item["text"][:600] + "…"
+        shrunk["_truncated"] = True
+        text = json.dumps(shrunk, ensure_ascii=False)
+        if len(text) <= max_chars:
+            return text
+
+        # 第 2 级裁剪：逐步减少列表尾部的条数，保留高优先级前排项
+        while len(val) > 1 and len(text) > max_chars:
+            val.pop()
+            shrunk["_truncated_list"] = list_key
+            shrunk["_kept_items"] = len(val)
+            text = json.dumps(shrunk, ensure_ascii=False)
+        if len(text) <= max_chars:
+            return text
+
+    # 第 3 级兜底：构造保证合法的紧凑 JSON 摘要对象，绝不产生半截非法 JSON
+    budget = max(200, max_chars - 240)
+    fallback_obj = {
+        "ok": bool(clean.get("ok", True)),
+        "_truncated": True,
+        "error": clean.get("error"),
+        "preview": text[:budget],
+    }
+    return json.dumps(fallback_obj, ensure_ascii=False)
 
 
 class AgentEngine:
-    """领域无关的原生 Function Calling 多步规划引擎。"""
+    """领域无关的原生 Function Calling 多步规划引擎（支持真流式推流与 TTFT 观测）。"""
 
     def __init__(
         self,
@@ -88,6 +124,7 @@ class AgentEngine:
         sqlite_store: SQLiteStore,
         system_prompt_addon: str = "",
         max_steps: int = 6,
+        enable_query_rewrite: bool = False,
     ) -> None:
         self.llm_client = llm_client
         self.tool_registry = tool_registry
@@ -95,6 +132,8 @@ class AgentEngine:
         self.sqlite_store = sqlite_store
         self.system_prompt_addon = system_prompt_addon.strip()
         self.max_steps = max(1, max_steps)
+        self.enable_query_rewrite = enable_query_rewrite
+        self._bg_tasks: Set[asyncio.Task[Any]] = set()
 
     def _compose_system_prompt(self, summary: str) -> str:
         parts = [BASE_SYSTEM_PROMPT]
@@ -104,6 +143,22 @@ class AgentEngine:
             parts.append(f"【更早对话摘要（仅供参考背景）】\n{summary.strip()}")
         return "\n\n".join(parts)
 
+    def _schedule_summary_compression(self, session_id: str) -> None:
+        """将增量摘要压缩放到响应结束后的后台任务中，绝不阻塞 SSE done 事件。"""
+        async def _runner() -> None:
+            try:
+                await self.memory.maybe_compress_summary(session_id, self.llm_client)
+            except Exception:
+                pass
+
+        try:
+            loop = asyncio.get_running_loop()
+            task = loop.create_task(_runner())
+            self._bg_tasks.add(task)
+            task.add_done_callback(self._bg_tasks.discard)
+        except RuntimeError:
+            pass
+
     async def run_stream(
         self,
         question: str,
@@ -111,7 +166,7 @@ class AgentEngine:
         session_id: Optional[str] = None,
         domain: str = "general",
     ) -> AsyncIterator[Dict[str, Any]]:
-        """执行多步规划并持续产出结构化事件（供 CLI 与 FastAPI SSE 共用）。"""
+        """执行多步规划并真流式产出结构化事件（供 CLI 与 FastAPI SSE 共用）。"""
         t0 = time.perf_counter()
         trace_id = f"tr_{uuid.uuid4().hex[:12]}"
         sid = (session_id or "").strip() or f"sess_{uuid.uuid4().hex[:10]}"
@@ -120,22 +175,25 @@ class AgentEngine:
         total_usage = TokenUsage()
         tool_steps: List[ToolStep] = []
         sources_map: Dict[str, Dict[str, Any]] = {}
+        ttft_ms: Optional[float] = None
 
         yield {"event": "trace_start", "trace_id": trace_id, "session_id": sid}
 
         try:
-            # 1. 加载多轮上下文 + 必要时进行指代消解与 Query 改写
+            # 1. 加载多轮上下文；默认由历史 messages 自然完成指代消解，仅在显式开启时执行额外 Query 改写
             mem_ctx = self.memory.load_context(sid)
-            rewritten_query, rw_usage = await self.memory.rewrite_query(
-                question, mem_ctx, self.llm_client
-            )
-            _merge_usage(total_usage, rw_usage)
-            if rewritten_query != question.strip():
-                yield {
-                    "event": "query_rewritten",
-                    "original": question.strip(),
-                    "rewritten": rewritten_query,
-                }
+            rewritten_query = question.strip()
+            if self.enable_query_rewrite and not mem_ctx.is_empty():
+                rewritten_query, rw_usage = await self.memory.rewrite_query(
+                    question, mem_ctx, self.llm_client
+                )
+                _merge_usage(total_usage, rw_usage)
+                if rewritten_query != question.strip():
+                    yield {
+                        "event": "query_rewritten",
+                        "original": question.strip(),
+                        "rewritten": rewritten_query,
+                    }
 
             # 2. 组装 messages（系统提示 + 历史窗口消息 + 当前提问）
             messages: List[Dict[str, Any]] = [
@@ -155,20 +213,50 @@ class AgentEngine:
 
             tools_schema = self.tool_registry.to_openai_tools()
             final_answer = ""
-            streamed_in_fallback = False
+            has_true_stream = callable(
+                getattr(self.llm_client, "chat_stream_with_tools", None)
+            )
 
-            # 3. 手写原生 Function Calling 多步规划循环
+            # 3. 手写原生 Function Calling 多步规划循环（支持真流式推流 + 工具调用增量聚合）
             for step_idx in range(1, self.max_steps + 1):
-                resp = await self.llm_client.chat(
-                    messages,
-                    temperature=0.1,
-                    tools=tools_schema if tools_schema else None,
-                    tool_choice="auto" if tools_schema else None,
-                )
+                resp: Optional[LLMResponse] = None
+                step_streamed_tokens = False
+
+                if has_true_stream:
+                    async for ev in self.llm_client.chat_stream_with_tools(
+                        messages,
+                        temperature=0.1,
+                        tools=tools_schema if tools_schema else None,
+                        tool_choice="auto" if tools_schema else None,
+                    ):
+                        if ev["type"] == "content":
+                            delta = ev["delta"]
+                            if delta:
+                                if ttft_ms is None and delta.strip():
+                                    ttft_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                                if step_streamed_tokens or delta.strip():
+                                    step_streamed_tokens = True
+                                    yield {"event": "token", "delta": delta}
+                        elif ev["type"] == "done":
+                            resp = ev["response"]
+                    if resp is None:
+                        resp = LLMResponse()
+                else:
+                    resp = await self.llm_client.chat(
+                        messages,
+                        temperature=0.1,
+                        tools=tools_schema if tools_schema else None,
+                        tool_choice="auto" if tools_schema else None,
+                    )
+
                 _merge_usage(total_usage, resp.usage)
 
                 if not resp.tool_calls:
                     final_answer = resp.content.strip()
+                    if final_answer and not step_streamed_tokens:
+                        if ttft_ms is None:
+                            ttft_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                        yield {"event": "token", "delta": final_answer}
                     break
 
                 # 把 assistant 的 tool_calls 意图记录进对话轨迹
@@ -215,7 +303,6 @@ class AgentEngine:
                     except Exception:
                         parsed_args = {"raw": tc.arguments_json}
 
-                    # 收集检索工具产出的原文来源用于页面引用展示
                     for src in res_dict.get("_sources", []):
                         key = str(src.get("chunk_id") or f"{src.get('source')}:{src.get('page')}")
                         if key not in sources_map:
@@ -250,7 +337,7 @@ class AgentEngine:
                         }
                     )
             else:
-                # 达到最大步数仍未自然停止：剥除 tools 强制基于已有证据流式收敛输出，杜绝死循环
+                # 达到最大步数仍未自然停止：剥除 tools 强制基于已有证据真流式收敛输出，杜绝死循环
                 messages.append(
                     {
                         "role": "system",
@@ -258,22 +345,31 @@ class AgentEngine:
                     }
                 )
                 chunks_buf: List[str] = []
-                async for delta in self.llm_client.chat_stream(messages, temperature=0.1):
-                    chunks_buf.append(delta)
-                    yield {"event": "token", "delta": delta}
+                if has_true_stream:
+                    async for ev in self.llm_client.chat_stream_with_tools(
+                        messages, temperature=0.1
+                    ):
+                        if ev["type"] == "content" and ev["delta"]:
+                            if ttft_ms is None:
+                                ttft_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                            chunks_buf.append(ev["delta"])
+                            yield {"event": "token", "delta": ev["delta"]}
+                        elif ev["type"] == "done":
+                            _merge_usage(total_usage, ev["response"].usage)
+                else:
+                    async for delta in self.llm_client.chat_stream(messages, temperature=0.1):
+                        if delta:
+                            if ttft_ms is None:
+                                ttft_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                            chunks_buf.append(delta)
+                            yield {"event": "token", "delta": delta}
                 final_answer = "".join(chunks_buf).strip()
-                streamed_in_fallback = True
-
-            # 循环内自然收敛得到 final_answer 时，统一按段产出 token 事件保持流式契约一致
-            if final_answer and not streamed_in_fallback:
-                step_size = 24
-                for i in range(0, len(final_answer), step_size):
-                    yield {"event": "token", "delta": final_answer[i : i + step_size]}
 
             total_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            recorded_ttft = ttft_ms if ttft_ms is not None else total_latency_ms
             sources_list = list(sources_map.values())
 
-            # 4. 持久化多轮会话与全链路 Trace
+            # 4. 持久化多轮会话与全链路 Trace（含真实 TTFT）
             self.sqlite_store.append_message(sid, "user", question.strip())
             self.sqlite_store.append_message(
                 sid,
@@ -289,12 +385,12 @@ class AgentEngine:
                 rewritten_query=rewritten_query,
                 tool_steps=[asdict(s) for s in tool_steps],
                 total_latency_ms=total_latency_ms,
+                ttft_ms=recorded_ttft,
                 prompt_tokens=total_usage.prompt_tokens,
                 completion_tokens=total_usage.completion_tokens,
                 total_tokens=total_usage.total_tokens,
                 status="ok",
             )
-            await self.memory.maybe_compress_summary(sid, self.llm_client)
 
             result = AgentResult(
                 trace_id=trace_id,
@@ -306,8 +402,12 @@ class AgentEngine:
                 sources=sources_list,
                 usage=total_usage,
                 latency_ms=total_latency_ms,
+                ttft_ms=recorded_ttft,
             )
             yield {"event": "done", "result": result.to_dict()}
+
+            # 5. 响应完成后后台异步执行增量摘要压缩，绝不拖慢用户首尾延迟
+            self._schedule_summary_compression(sid)
         except Exception as exc:
             total_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             self.sqlite_store.save_trace(
@@ -317,6 +417,7 @@ class AgentEngine:
                 rewritten_query=None,
                 tool_steps=[asdict(s) for s in tool_steps],
                 total_latency_ms=total_latency_ms,
+                ttft_ms=ttft_ms or 0.0,
                 prompt_tokens=total_usage.prompt_tokens,
                 completion_tokens=total_usage.completion_tokens,
                 total_tokens=total_usage.total_tokens,
@@ -349,4 +450,5 @@ class AgentEngine:
             sources=final_dict["sources"],
             usage=TokenUsage(**final_dict["usage"]),
             latency_ms=final_dict["latency_ms"],
+            ttft_ms=float(final_dict.get("ttft_ms", 0.0)),
         )

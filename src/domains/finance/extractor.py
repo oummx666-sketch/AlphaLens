@@ -120,30 +120,31 @@ class StructuredFinancialMetrics(BaseModel):
 
 
 def ensure_finance_schema(sqlite_store: SQLiteStore) -> None:
-    sqlite_store.conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS financial_metrics (
-            stock_code TEXT NOT NULL,
-            period TEXT NOT NULL,
-            company_name TEXT NOT NULL,
-            report_type TEXT NOT NULL DEFAULT 'UNKNOWN',
-            revenue_yi REAL,
-            revenue_yoy REAL,
-            net_profit_yi REAL,
-            net_profit_yoy REAL,
-            deducted_profit_yi REAL,
-            cashflow_yi REAL,
-            total_assets_yi REAL,
-            roe REAL,
-            eps REAL,
-            extraction_source TEXT NOT NULL DEFAULT 'rule',
-            source_doc_id TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            PRIMARY KEY (stock_code, period)
-        );
-        """
-    )
-    sqlite_store.conn.commit()
+    with sqlite_store.lock:
+        sqlite_store.conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS financial_metrics (
+                stock_code TEXT NOT NULL,
+                period TEXT NOT NULL,
+                company_name TEXT NOT NULL,
+                report_type TEXT NOT NULL DEFAULT 'UNKNOWN',
+                revenue_yi REAL,
+                revenue_yoy REAL,
+                net_profit_yi REAL,
+                net_profit_yoy REAL,
+                deducted_profit_yi REAL,
+                cashflow_yi REAL,
+                total_assets_yi REAL,
+                roe REAL,
+                eps REAL,
+                extraction_source TEXT NOT NULL DEFAULT 'rule',
+                source_doc_id TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (stock_code, period)
+            );
+            """
+        )
+        sqlite_store.conn.commit()
 
 
 def _parse_numeric(cell: str) -> Optional[float]:
@@ -512,50 +513,51 @@ async def extract_and_save_financial_metrics(
             pass
 
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    sqlite_store.conn.execute(
-        """
-        INSERT INTO financial_metrics (
-            stock_code, period, company_name, report_type,
-            revenue_yi, revenue_yoy, net_profit_yi, net_profit_yoy,
-            deducted_profit_yi, cashflow_yi, total_assets_yi, roe, eps,
-            extraction_source, source_doc_id, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(stock_code, period) DO UPDATE SET
-            company_name = excluded.company_name,
-            report_type = excluded.report_type,
-            revenue_yi = excluded.revenue_yi,
-            revenue_yoy = excluded.revenue_yoy,
-            net_profit_yi = excluded.net_profit_yi,
-            net_profit_yoy = excluded.net_profit_yoy,
-            deducted_profit_yi = excluded.deducted_profit_yi,
-            cashflow_yi = excluded.cashflow_yi,
-            total_assets_yi = excluded.total_assets_yi,
-            roe = excluded.roe,
-            eps = excluded.eps,
-            extraction_source = excluded.extraction_source,
-            source_doc_id = excluded.source_doc_id,
-            updated_at = excluded.updated_at
-        """,
-        (
-            stock_code,
-            period,
-            company_name,
-            report_type,
-            rule_metrics["revenue_yi"],
-            rule_metrics["revenue_yoy"],
-            rule_metrics["net_profit_yi"],
-            rule_metrics["net_profit_yoy"],
-            rule_metrics["deducted_profit_yi"],
-            rule_metrics["cashflow_yi"],
-            rule_metrics["total_assets_yi"],
-            rule_metrics["roe"],
-            rule_metrics["eps"],
-            source_tag,
-            doc_id,
-            now,
-        ),
-    )
-    sqlite_store.conn.commit()
+    with sqlite_store.lock:
+        sqlite_store.conn.execute(
+            """
+            INSERT INTO financial_metrics (
+                stock_code, period, company_name, report_type,
+                revenue_yi, revenue_yoy, net_profit_yi, net_profit_yoy,
+                deducted_profit_yi, cashflow_yi, total_assets_yi, roe, eps,
+                extraction_source, source_doc_id, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(stock_code, period) DO UPDATE SET
+                company_name = excluded.company_name,
+                report_type = excluded.report_type,
+                revenue_yi = excluded.revenue_yi,
+                revenue_yoy = excluded.revenue_yoy,
+                net_profit_yi = excluded.net_profit_yi,
+                net_profit_yoy = excluded.net_profit_yoy,
+                deducted_profit_yi = excluded.deducted_profit_yi,
+                cashflow_yi = excluded.cashflow_yi,
+                total_assets_yi = excluded.total_assets_yi,
+                roe = excluded.roe,
+                eps = excluded.eps,
+                extraction_source = excluded.extraction_source,
+                source_doc_id = excluded.source_doc_id,
+                updated_at = excluded.updated_at
+            """,
+            (
+                stock_code,
+                period,
+                company_name,
+                report_type,
+                rule_metrics["revenue_yi"],
+                rule_metrics["revenue_yoy"],
+                rule_metrics["net_profit_yi"],
+                rule_metrics["net_profit_yoy"],
+                rule_metrics["deducted_profit_yi"],
+                rule_metrics["cashflow_yi"],
+                rule_metrics["total_assets_yi"],
+                rule_metrics["roe"],
+                rule_metrics["eps"],
+                source_tag,
+                doc_id,
+                now,
+            ),
+        )
+        sqlite_store.conn.commit()
     return {
         "status": "saved",
         "stock_code": stock_code,

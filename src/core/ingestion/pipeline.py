@@ -1,18 +1,19 @@
 # -*- coding: utf-8 -*-
-"""通用增量文档入库流水线：SHA-256 幂等去重 + 删旧写新 + Qdrant/SQLite 写入 + 插件钩子。"""
+"""通用增量文档入库流水线：SHA-256 幂等去重 + 非阻塞线程池执行 + Qdrant/SQLite 双写一致性 + 插件钩子。"""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src.core.domain import DomainPlugin, GeneralPlugin
 from src.core.embeddings import BaseEmbedder
 from src.core.llm import LLMClient
 from src.core.retrieval import QdrantVectorStore
 from src.core.storage import SQLiteStore
-from src.domains.base import DomainPlugin, GeneralPlugin
 
 from .chunker import build_chunks_from_pages
 from .pdf_parser import extract_pdf_pages
@@ -47,7 +48,7 @@ def make_doc_id(source_path: Path) -> str:
 
 
 class IngestionPipeline:
-    """领域无关的文档增量入库调度器。"""
+    """领域无关的文档增量入库调度器（全部 CPU/IO 重活自动卸载至线程池，保障事件循环不阻塞）。"""
 
     def __init__(
         self,
@@ -76,7 +77,7 @@ class IngestionPipeline:
         if not path.exists() or not path.is_file():
             raise FileNotFoundError(f"PDF 文件不存在: {path}")
 
-        sha256 = compute_file_sha256(path)
+        sha256 = await asyncio.to_thread(compute_file_sha256, path)
         source_str = str(path)
         doc_id = make_doc_id(path)
 
@@ -84,7 +85,11 @@ class IngestionPipeline:
         existing_by_hash = self.sqlite_store.get_document_by_sha256(sha256)
 
         if not force:
-            if existing_by_source and existing_by_source["sha256"] == sha256 and existing_by_source["status"] == "indexed":
+            if (
+                existing_by_source
+                and existing_by_source["sha256"] == sha256
+                and existing_by_source["status"] == "indexed"
+            ):
                 return IngestResult(
                     doc_id=existing_by_source["doc_id"],
                     file_name=path.name,
@@ -113,10 +118,15 @@ class IngestionPipeline:
         if is_update:
             doc_id = existing_by_source["doc_id"]
 
-        # 1. 通用 PDF 表格保真解析（子进程隔离防止 PyMuPDF 底层 C 段错误击穿主进程）
+        # 1. 在后台线程调用子进程隔离 PDF 解析，绝不阻塞 FastAPI 事件循环
         table_rules = self.plugin.get_table_rules()
-        pages = extract_pdf_pages(
-            path, doc_label=path.stem, table_rules=table_rules, isolate_crash=True
+        pages = await asyncio.to_thread(
+            extract_pdf_pages,
+            path,
+            path.stem,
+            table_rules,
+            45,
+            True,
         )
 
         # 2. 插件提取文档级元数据，并同步更新标签
@@ -128,19 +138,21 @@ class IngestionPipeline:
                 tbl.doc_label = doc_label
 
         # 3. 切分 Parent-Child 正文块与完整表格块
-        chunks = build_chunks_from_pages(
+        chunks = await asyncio.to_thread(
+            build_chunks_from_pages,
             pages,
             doc_id=doc_id,
             base_metadata=doc_meta,
             header_prefix=f"[{doc_label}]" if doc_label else "",
         )
-
         searchable = [c for c in chunks if c.is_searchable]
 
-        # 4. 计算向量（先计算再删旧写新，保证异常时不破坏现有索引）
+        # 4. 在后台线程计算全部向量（先算完再动存储，异常时不破坏既有索引）
         vectors: List[List[float]] = []
         if searchable:
-            vectors = self.embedder.embed_texts([c.text for c in searchable])
+            vectors = await asyncio.to_thread(
+                self.embedder.embed_texts, [c.text for c in searchable]
+            )
             if len(vectors) != len(searchable):
                 raise RuntimeError(
                     f"向量条数 ({len(vectors)}) 与可检索块条数 ({len(searchable)}) 不一致"
@@ -149,9 +161,9 @@ class IngestionPipeline:
         # 5. 若是更新/强制重入库，清理旧数据
         if is_update or force:
             self.sqlite_store.delete_document_chunks(doc_id)
-            self.vector_store.delete_by_doc_id(doc_id)
+            await asyncio.to_thread(self.vector_store.delete_by_doc_id, doc_id)
 
-        # 6. 写入 SQLite documents & chunks
+        # 6. 双写状态机：先落 SQLite 为 indexing 状态 -> 写 chunks -> 写 Qdrant 并校验点数 -> 最后翻转为 indexed
         self.sqlite_store.upsert_document(
             doc_id=doc_id,
             source_path=source_str,
@@ -161,47 +173,58 @@ class IngestionPipeline:
             total_pages=len(pages),
             chunk_count=len(chunks),
             metadata=doc_meta,
-            status="indexed",
+            status="indexing",
         )
-        self.sqlite_store.insert_chunks(
-            [
-                {
-                    "chunk_id": c.chunk_id,
-                    "doc_id": c.doc_id,
-                    "parent_id": c.parent_id,
-                    "chunk_type": c.chunk_type,
-                    "page_num": c.page_num,
-                    "chunk_index": c.chunk_index,
-                    "text": c.text,
-                    "metadata": c.metadata,
-                    "is_searchable": c.is_searchable,
-                }
-                for c in chunks
-            ]
-        )
-
-        # 7. 写入 Qdrant 向量库
-        if searchable:
-            payloads = []
-            for c in searchable:
-                pl = dict(c.metadata)
-                pl.update(
+        try:
+            self.sqlite_store.insert_chunks(
+                [
                     {
+                        "chunk_id": c.chunk_id,
                         "doc_id": c.doc_id,
                         "parent_id": c.parent_id,
                         "chunk_type": c.chunk_type,
                         "page_num": c.page_num,
-                        "file_name": path.name,
+                        "chunk_index": c.chunk_index,
+                        "text": c.text,
+                        "metadata": c.metadata,
+                        "is_searchable": c.is_searchable,
                     }
-                )
-                payloads.append(pl)
-            self.vector_store.upsert_points(
-                [c.chunk_id for c in searchable],
-                vectors,
-                payloads,
+                    for c in chunks
+                ]
             )
 
-        # 8. 触发领域插件后处理钩子（例如抽取多期财务指标落表）
+            if searchable:
+                payloads = []
+                for c in searchable:
+                    pl = dict(c.metadata)
+                    pl.update(
+                        {
+                            "doc_id": c.doc_id,
+                            "parent_id": c.parent_id,
+                            "chunk_type": c.chunk_type,
+                            "page_num": c.page_num,
+                            "file_name": path.name,
+                        }
+                    )
+                    payloads.append(pl)
+                written = await asyncio.to_thread(
+                    self.vector_store.upsert_points,
+                    [c.chunk_id for c in searchable],
+                    vectors,
+                    payloads,
+                )
+                if written != len(searchable):
+                    raise RuntimeError(
+                        f"Qdrant 写入点数 ({written}) 与预期可检索块数 ({len(searchable)}) 不一致"
+                    )
+
+            # 只有 SQLite 与 Qdrant 双方完全落盘且点数校验通过，才正式标记为 indexed
+            self.sqlite_store.update_document_status(doc_id, "indexed")
+        except Exception:
+            self.sqlite_store.update_document_status(doc_id, "failed")
+            raise
+
+        # 7. 触发领域插件后处理钩子（例如抽取结构化指标落表）
         plugin_res = await self.plugin.on_document_ingested(
             doc_id=doc_id,
             pdf_path=path,

@@ -141,6 +141,16 @@ class QdrantVectorStore:
         info = self._client.get_collection(self.collection_name)
         return int(info.points_count or 0)
 
+    def count_by_doc_id(self, doc_id: str) -> int:
+        resp = self._client.count(
+            collection_name=self.collection_name,
+            count_filter=Filter(
+                must=[FieldCondition(key="doc_id", match=MatchValue(value=doc_id))]
+            ),
+            exact=True,
+        )
+        return int(resp.count or 0)
+
     def close(self) -> None:
         if self._client is not None:
             self._client.close()

@@ -298,8 +298,10 @@ async function sendQuestion(question) {
         }
         renderSources(card.sourcesEl, res.sources || []);
         const u = res.usage || {};
+        const ttftText = res.ttft_ms ? `<span>首字 TTFT: ${Math.round(res.ttft_ms)}ms</span>` : "";
         card.metaEl.innerHTML = `
           <span>Trace: ${escHtml(res.trace_id)}</span>
+          ${ttftText}
           <span>总耗时: ${Math.round(res.latency_ms || 0)}ms</span>
           <span>Tokens: ${u.total_tokens || 0} (in ${u.prompt_tokens || 0} / out ${u.completion_tokens || 0})</span>
         `;

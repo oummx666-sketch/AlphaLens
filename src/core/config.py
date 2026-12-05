@@ -72,6 +72,17 @@ class Settings(BaseSettings):
     # Agent 与多轮记忆配置
     agent_max_steps: int = Field(default=6, alias="AGENT_MAX_STEPS")
     memory_window_turns: int = Field(default=6, alias="MEMORY_WINDOW_TURNS")
+    enable_query_rewrite: bool = Field(default=False, alias="ENABLE_QUERY_REWRITE")
+
+    # API 安全与性能配置
+    max_upload_mb: int = Field(default=100, alias="MAX_UPLOAD_MB")
+    cors_origins: str = Field(
+        default="http://127.0.0.1:8000,http://localhost:8000",
+        alias="CORS_ORIGINS",
+    )
+    sql_query_timeout_seconds: float = Field(
+        default=2.0, alias="SQL_QUERY_TIMEOUT_SECONDS"
+    )
 
     # 存储路径配置
     storage_dir: Path = Field(

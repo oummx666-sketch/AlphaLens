@@ -14,6 +14,7 @@ from src.core.agent import (
     build_core_tools,
 )
 from src.core.config import ensure_utf8_stdout, get_settings
+from src.core.domain import DomainPlugin
 from src.core.embeddings import create_embedder
 from src.core.ingestion import IngestionPipeline, extract_pdf_pages
 from src.core.llm import LLMClient
@@ -24,9 +25,9 @@ from src.core.retrieval import (
     QdrantVectorStore,
 )
 from src.core.storage import SQLiteStore
-from src.domains.base import DomainPlugin, GeneralPlugin
 from src.domains.finance import FinancePlugin
 from src.domains.finance.fetcher import fetch_cninfo_reports
+from src.domains.registry import create_plugin, list_plugin_names
 from src.eval import (
     render_eval_markdown,
     run_agent_benchmark,
@@ -35,11 +36,7 @@ from src.eval import (
 
 
 def _build_plugin(domain: str) -> DomainPlugin:
-    if domain == "finance":
-        return FinancePlugin()
-    if domain == "general":
-        return GeneralPlugin()
-    raise ValueError(f"未知领域插件: {domain}")
+    return create_plugin(domain)
 
 
 def _collect_pdfs(target: Path, limit: Optional[int]) -> List[Path]:
@@ -292,6 +289,7 @@ def _build_agent_runtime(domain: str, mode: str = "hybrid"):
             sqlite_store=sqlite_store,
             hybrid_retriever=retriever,
             default_mode=mode,  # type: ignore[arg-type]
+            plugin=plugin,
         )
     )
     registry.register_many(plugin.get_tools(sqlite_store, retriever))
@@ -306,6 +304,7 @@ def _build_agent_runtime(domain: str, mode: str = "hybrid"):
         sqlite_store=sqlite_store,
         system_prompt_addon=plugin.get_system_prompt_addon(),
         max_steps=settings.agent_max_steps,
+        enable_query_rewrite=settings.enable_query_rewrite,
     )
     return agent, llm_client, vector_store, sqlite_store
 
@@ -347,7 +346,8 @@ async def _run_single_ask(
                     )
             u = res["usage"]
             print(
-                f"[统计] 工具步数={len(res['tool_steps'])} | 总耗时={res['latency_ms']:.0f}ms | "
+                f"[统计] 工具步数={len(res['tool_steps'])} | TTFT={res.get('ttft_ms', 0):.0f}ms | "
+                f"总耗时={res['latency_ms']:.0f}ms | "
                 f"Tokens={u['total_tokens']} (in={u['prompt_tokens']}, out={u['completion_tokens']})",
                 flush=True,
             )
@@ -468,14 +468,110 @@ def _cmd_fetch(args: argparse.Namespace) -> None:
         )
 
 
+def _cmd_doctor(args: argparse.Namespace) -> None:
+    """SQLite 与 Qdrant 一致性对账诊断；带 --fix 时自动补齐缺失或漂移的向量点。"""
+    settings = get_settings()
+    settings.ensure_dirs()
+    sqlite_store = SQLiteStore(settings.sqlite_path)
+    vector_store = QdrantVectorStore(
+        path=settings.qdrant_path,
+        collection_name=settings.qdrant_collection,
+        vector_dim=settings.embedding_dim,
+    )
+    embedder = None
+    try:
+        docs = sqlite_store.list_documents()
+        st = sqlite_store.get_stats()
+        q_total = vector_store.count()
+        print("===== AlphaLens 数据一致性对账 (SQLite vs Qdrant) =====", flush=True)
+        print(
+            f"文档总数={len(docs)} | SQLite 可检索块={st['searchable_chunks']} | "
+            f"Qdrant 点数={q_total} | 差值={st['searchable_chunks'] - q_total}",
+            flush=True,
+        )
+
+        mismatches = []
+        for d in docs:
+            doc_id = d["doc_id"]
+            sql_chunks = sqlite_store.get_searchable_chunks_by_doc(doc_id)
+            q_cnt = vector_store.count_by_doc_id(doc_id)
+            if len(sql_chunks) != q_cnt or d["status"] != "indexed":
+                mismatches.append((d, sql_chunks, q_cnt))
+                print(
+                    f"  [异常] {d['file_name']} (status={d['status']}) | "
+                    f"SQLite={len(sql_chunks)} vs Qdrant={q_cnt}",
+                    flush=True,
+                )
+
+        if not mismatches:
+            print("[OK] 所有文档的 SQLite 可检索块与 Qdrant 向量点完全一致。", flush=True)
+            return
+
+        if not args.fix:
+            print(
+                f"[提示] 发现 {len(mismatches)} 份不一致文档，可追加 `--fix` 自动修复向量索引。",
+                flush=True,
+            )
+            return
+
+        embedder = create_embedder(settings)
+        for d, sql_chunks, _ in mismatches:
+            doc_id = d["doc_id"]
+            print(
+                f"  [修复中] {d['file_name']} ({len(sql_chunks)} 个可检索块)...",
+                flush=True,
+            )
+            vector_store.delete_by_doc_id(doc_id)
+            if sql_chunks:
+                vectors = embedder.embed_texts([c["text"] for c in sql_chunks])
+                payloads = []
+                for c in sql_chunks:
+                    pl = dict(c.get("metadata", {}))
+                    pl.update(
+                        {
+                            "doc_id": c["doc_id"],
+                            "parent_id": c.get("parent_id"),
+                            "chunk_type": c["chunk_type"],
+                            "page_num": c["page_num"],
+                            "file_name": d["file_name"],
+                        }
+                    )
+                    payloads.append(pl)
+                vector_store.upsert_points(
+                    [c["chunk_id"] for c in sql_chunks], vectors, payloads
+                )
+            new_q = vector_store.count_by_doc_id(doc_id)
+            if new_q == len(sql_chunks):
+                sqlite_store.update_document_status(doc_id, "indexed")
+                print(
+                    f"  [已修复] {d['file_name']} -> SQLite={len(sql_chunks)}, Qdrant={new_q}",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"  [修复失败] {d['file_name']} -> SQLite={len(sql_chunks)}, Qdrant={new_q}",
+                    flush=True,
+                )
+        print(
+            f"[对账完成] 最终 SQLite={sqlite_store.get_stats()['searchable_chunks']} | "
+            f"Qdrant={vector_store.count()}",
+            flush=True,
+        )
+    finally:
+        vector_store.close()
+        sqlite_store.close()
+
+
 def main() -> None:
     ensure_utf8_stdout()
     parser = argparse.ArgumentParser(description="AlphaLens CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    plugin_choices = list_plugin_names()
+
     p_ing = sub.add_parser("ingest", help="增量入库单个 PDF 或目录")
     p_ing.add_argument("path", help="PDF 文件或目录路径")
-    p_ing.add_argument("--domain", default="finance", choices=["finance", "general"])
+    p_ing.add_argument("--domain", default="finance", choices=plugin_choices)
     p_ing.add_argument("--limit", type=int, default=None, help="最多处理 N 份 PDF")
     p_ing.add_argument("--force", action="store_true", help="忽略哈希缓存强制重入库")
     p_ing.add_argument("--skip-structured", action="store_true", help="跳过 LLM 结构化兜底")
@@ -487,9 +583,12 @@ def main() -> None:
 
     sub.add_parser("stats", help="查看文档、分块、Qdrant 与财务表统计")
 
+    p_doc = sub.add_parser("doctor", help="核对 SQLite 与 Qdrant 数据一致性并支持自动修复")
+    p_doc.add_argument("--fix", action="store_true", help="自动为不一致文档重新补写缺失向量点")
+
     p_sea = sub.add_parser("search", help="验证 Qdrant + BM25 双路检索")
     p_sea.add_argument("query", help="查询文本")
-    p_sea.add_argument("--domain", default="finance", choices=["finance", "general"])
+    p_sea.add_argument("--domain", default="finance", choices=plugin_choices)
     p_sea.add_argument("--company", default=None, help="按 stock_code 过滤")
     p_sea.add_argument("--period", default=None, help="按报告期过滤，如 2026Q3")
     p_sea.add_argument("--top-k", type=int, default=5)
@@ -497,7 +596,7 @@ def main() -> None:
     p_ask = sub.add_parser("ask", help="使用多步 Function Calling Agent 执行问答")
     p_ask.add_argument("question", help="提问内容")
     p_ask.add_argument("--session", default=None, help="指定 session_id 延续多轮对话")
-    p_ask.add_argument("--domain", default="finance", choices=["finance", "general"])
+    p_ask.add_argument("--domain", default="finance", choices=plugin_choices)
     p_ask.add_argument(
         "--mode",
         default="hybrid",
@@ -506,7 +605,7 @@ def main() -> None:
 
     p_chat = sub.add_parser("chat", help="进入终端多轮对话模式")
     p_chat.add_argument("--session", default=None, help="可选既有 session_id")
-    p_chat.add_argument("--domain", default="finance", choices=["finance", "general"])
+    p_chat.add_argument("--domain", default="finance", choices=plugin_choices)
     p_chat.add_argument(
         "--mode",
         default="hybrid",
@@ -538,6 +637,8 @@ def main() -> None:
         asyncio.run(_cmd_refresh_metrics(args))
     elif args.command == "stats":
         _cmd_stats(args)
+    elif args.command == "doctor":
+        _cmd_doctor(args)
     elif args.command == "search":
         _cmd_search(args)
     elif args.command == "ask":
