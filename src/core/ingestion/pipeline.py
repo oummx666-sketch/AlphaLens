@@ -113,9 +113,11 @@ class IngestionPipeline:
         if is_update:
             doc_id = existing_by_source["doc_id"]
 
-        # 1. 通用 PDF 表格保真解析（注入插件规则）
+        # 1. 通用 PDF 表格保真解析（子进程隔离防止 PyMuPDF 底层 C 段错误击穿主进程）
         table_rules = self.plugin.get_table_rules()
-        pages = extract_pdf_pages(path, doc_label=path.stem, table_rules=table_rules)
+        pages = extract_pdf_pages(
+            path, doc_label=path.stem, table_rules=table_rules, isolate_crash=True
+        )
 
         # 2. 插件提取文档级元数据，并同步更新标签
         doc_meta = self.plugin.extract_doc_metadata(path, pages)

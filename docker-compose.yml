@@ -1,0 +1,12 @@
+services:
+  alphalens:
+    build: .
+    container_name: alphalens-app
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./storage:/app/storage
+      - ./data:/app/data
+    restart: unless-stopped

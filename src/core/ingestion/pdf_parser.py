@@ -2,9 +2,12 @@
 """通用 PDF 表格保真解析器（100% 领域无关，领域规则通过 TableRuleSet 注入）。"""
 from __future__ import annotations
 
+import multiprocessing
+import queue as queue_mod
 import re
+import time
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pymupdf
 
@@ -319,12 +322,132 @@ def can_inherit_header(
     return True
 
 
+def _extract_text_only_pages(pdf_path: Path) -> List[ParsedPage]:
+    """安全降级解析器：仅调用 get_text('text')，彻底避开 PyMuPDF find_tables 原生崩溃。"""
+    results: List[ParsedPage] = []
+    doc = pymupdf.open(str(pdf_path))
+    try:
+        for idx in range(len(doc)):
+            try:
+                txt = doc[idx].get_text("text") or ""
+            except Exception:
+                txt = ""
+            results.append(
+                ParsedPage(
+                    page_num=idx + 1,
+                    raw_text=txt,
+                    clean_text=txt.strip(),
+                    tables=[],
+                )
+            )
+    finally:
+        doc.close()
+    return results
+
+
+def _apply_low_cpu_policy() -> None:
+    """将 PDF 解析子进程设为低于正常优先级并限制最多使用 2 个逻辑核，防止占满前台 CPU。"""
+    try:
+        import os
+
+        if os.name == "nt":
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.GetCurrentProcess()
+            BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+            kernel32.SetPriorityClass(handle, BELOW_NORMAL_PRIORITY_CLASS)
+            # 绑定到最多 2 个逻辑核（如 16 线程机器上物理上限 <= 12.5% CPU）
+            cpu_cnt = os.cpu_count() or 4
+            if cpu_cnt >= 4:
+                kernel32.SetProcessAffinityMask(handle, ctypes.c_size_t(0b11))
+    except Exception:
+        pass
+
+
+def _worker_extract_pdf(
+    pdf_path_str: str,
+    doc_label: str,
+    table_rules: Optional[TableRuleSet],
+    max_table_pages: int,
+    result_queue: "multiprocessing.Queue[Any]",
+) -> None:
+    _apply_low_cpu_policy()
+    try:
+        pages = _extract_pdf_pages_inproc(
+            Path(pdf_path_str),
+            doc_label=doc_label,
+            table_rules=table_rules,
+            max_table_pages=max_table_pages,
+        )
+        result_queue.put(("ok", pages))
+    except Exception as exc:
+        result_queue.put(("err", f"{type(exc).__name__}: {exc}"))
+
+
 def extract_pdf_pages(
     pdf_path: str | Path,
     doc_label: str = "",
     table_rules: Optional[TableRuleSet] = None,
+    max_table_pages: int = 45,
+    isolate_crash: bool = False,
 ) -> List[ParsedPage]:
-    """解析任意 PDF 为带正文与保真 Markdown 表格的 ParsedPage 列表。"""
+    """解析任意 PDF 为带正文与保真 Markdown 表格的 ParsedPage 列表。
+
+    当 isolate_crash=True 时，在独立子进程中执行表格解析：若遇到畸形 PDF 导致
+    PyMuPDF 底层 C 代码段错误（Access Violation），主进程/FastAPI 服务绝不宕机，
+    自动降级为纯文本全量解析。
+    """
+    path = Path(pdf_path)
+    if not isolate_crash:
+        return _extract_pdf_pages_inproc(
+            path,
+            doc_label=doc_label,
+            table_rules=table_rules,
+            max_table_pages=max_table_pages,
+        )
+
+    ctx = multiprocessing.get_context("spawn")
+    q = ctx.Queue()
+    proc = ctx.Process(
+        target=_worker_extract_pdf,
+        args=(str(path), doc_label, table_rules, max_table_pages, q),
+    )
+    proc.start()
+    deadline = time.monotonic() + 180.0
+    try:
+        while time.monotonic() < deadline:
+            try:
+                status, payload = q.get(timeout=0.3)
+                proc.join(timeout=5)
+                if status == "ok":
+                    return payload
+                break
+            except queue_mod.Empty:
+                if not proc.is_alive():
+                    # 子进程已异常退出（例如 C 原生层段错误），不再苦等超时，立刻降级
+                    try:
+                        status, payload = q.get_nowait()
+                        if status == "ok":
+                            return payload
+                    except queue_mod.Empty:
+                        pass
+                    break
+    finally:
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(timeout=5)
+
+    # 子进程异常退出（如 PyMuPDF 原生段错误）或超时：降级为安全纯文本全量抽取
+    return _extract_text_only_pages(path)
+
+
+def _extract_pdf_pages_inproc(
+    pdf_path: Path,
+    doc_label: str = "",
+    table_rules: Optional[TableRuleSet] = None,
+    max_table_pages: int = 45,
+) -> List[ParsedPage]:
     pdf_path = Path(pdf_path)
     rules = table_rules or TableRuleSet()
     results: List[ParsedPage] = []
@@ -342,6 +465,20 @@ def extract_pdf_pages(
                 page_full_text = page.get_text("text") or ""
             except Exception:
                 page_full_text = ""
+
+            # 超长文档尾部附注页：全量高速文本入库，跳过昂贵表格矢量聚类
+            if max_table_pages > 0 and page_num > max_table_pages:
+                results.append(
+                    ParsedPage(
+                        page_num=page_num,
+                        raw_text=page_full_text,
+                        clean_text=page_full_text.strip(),
+                        tables=[],
+                    )
+                )
+                last_table_of_prev_page = None
+                prev_page_text = page_full_text
+                continue
 
             text_blocks: List[Tuple[float, float, float, float, str]] = []
             try:
@@ -362,10 +499,17 @@ def extract_pdf_pages(
 
             found_tables = []
             try:
-                finder = page.find_tables()
-                found_tables = list(finder.tables) if finder else []
+                drawings = page.get_drawings()
+                if len(drawings) >= 4:
+                    finder = page.find_tables(
+                        vertical_strategy="lines", horizontal_strategy="lines"
+                    )
+                    found_tables = list(finder.tables) if finder else []
+                # 核心前 8 页若 lines 策略未检出表格，回退默认策略兜底无框线表
+                if not found_tables and page_num <= 8:
+                    finder = page.find_tables()
+                    found_tables = list(finder.tables) if finder else []
             except Exception:
-                # 某些异常字体/结构页在原生 find_tables 下可能失败，降级为仅文本解析
                 found_tables = []
 
             found_tables.sort(key=lambda t: (float(t.bbox[1]), float(t.bbox[0])))

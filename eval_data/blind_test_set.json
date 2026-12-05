@@ -1,0 +1,128 @@
+[
+  {
+    "id": "B01",
+    "category": "fact_q3",
+    "question": "格力电器2026年前三季度营业收入和归母净利润分别是多少亿元？",
+    "expected_entities": ["格力电器"],
+    "expected_numbers": [1260.75, 172.74],
+    "required_tools_any": ["query_financial_sql", "rag_search"]
+  },
+  {
+    "id": "B02",
+    "category": "fact_q3",
+    "question": "迈瑞医疗2026年三季报的基本每股收益（EPS）和加权平均净资产收益率（ROE）分别是多少？",
+    "expected_entities": ["迈瑞医疗"],
+    "expected_numbers": [5.9285, 17.8],
+    "required_tools_any": ["query_financial_sql", "rag_search"]
+  },
+  {
+    "id": "B03",
+    "category": "fact_annual",
+    "question": "比亚迪2025年年度报告中，全年营业收入和归母净利润分别是多少亿元？",
+    "expected_entities": ["比亚迪"],
+    "expected_numbers": [8039.65, 326.19],
+    "required_tools_any": ["query_financial_sql", "rag_search"]
+  },
+  {
+    "id": "B04",
+    "category": "fact_annual",
+    "question": "招商银行2025年报全年营业收入和归母净利润分别是多少亿元？",
+    "expected_entities": ["招商银行"],
+    "expected_numbers": [3375.32, 1501.81],
+    "required_tools_any": ["query_financial_sql", "rag_search"]
+  },
+  {
+    "id": "B05",
+    "category": "multi_period",
+    "question": "对比中国平安2025年报和2026三季报的营业收入与归母净利润，并计算2026三季报营收占2025全年营收的百分比。",
+    "expected_entities": ["中国平安"],
+    "expected_numbers": [10505.06, 7281.34, 69.31],
+    "required_tools_any": ["python_calculator"]
+  },
+  {
+    "id": "B06",
+    "category": "multi_period",
+    "question": "对比万科A在2025年报与2026三季报的归母净利润亏损金额，2025年比2026前三季度多亏损了多少亿元？",
+    "expected_entities": ["万科A"],
+    "expected_numbers": [-885.56, -239.44, 646.12],
+    "required_tools_any": ["python_calculator"]
+  },
+  {
+    "id": "B07",
+    "category": "sql_aggregate",
+    "question": "在已入库的2026Q3财报中，营业收入排名前3的公司分别是哪三家？各是多少亿元？",
+    "expected_entities": ["中国平安", "比亚迪", "宁德时代"],
+    "expected_numbers": [7281.34, 5663.04, 4421.37],
+    "required_tools_any": ["query_financial_sql"]
+  },
+  {
+    "id": "B08",
+    "category": "sql_aggregate",
+    "question": "在已入库的2026Q3财报中，按归母净利润除以营业收入计算的净利率最高的是哪家公司？净利率是多少？",
+    "expected_entities": ["东方财富"],
+    "expected_numbers": [76.52],
+    "required_tools_any": ["query_financial_sql"]
+  },
+  {
+    "id": "B09",
+    "category": "sql_aggregate",
+    "question": "在2026Q3已入库公司中，营业收入最低的三家公司分别是哪三家？",
+    "expected_entities": ["洋河股份", "泸州老窖", "东方财富"],
+    "expected_numbers": [118.22, 146.68, 155.6],
+    "required_tools_any": ["query_financial_sql"]
+  },
+  {
+    "id": "B10",
+    "category": "composite",
+    "question": "找出2026Q3归母净利润为亏损的全部公司，用计算器求出它们的亏损总额，同时检索贵州茅台2025年报中列举的可能面对的风险。",
+    "expected_entities": ["万科A", "隆基绿能", "宏观经济风险"],
+    "expected_numbers": [286.57],
+    "required_tools_any": ["python_calculator", "rag_search"]
+  },
+  {
+    "id": "B11",
+    "category": "composite",
+    "question": "对比五粮液和泸州老窖2026Q3的营业收入，用计算器算出五粮液比泸州老窖高出多少亿元以及高出百分之多少？",
+    "expected_entities": ["五粮液", "泸州老窖"],
+    "expected_numbers": [181.9, 124.01],
+    "required_tools_any": ["python_calculator"]
+  },
+  {
+    "id": "B12",
+    "category": "annual_text",
+    "question": "根据宁德时代2026年三季报，公司的第一大股东名称是什么？持股比例是多少？",
+    "expected_entities": ["厦门瑞庭投资"],
+    "expected_numbers": [22.04],
+    "required_tools_any": ["rag_search"]
+  },
+  {
+    "id": "B13_t1",
+    "category": "multi_turn",
+    "session_group": "mt_byd",
+    "question": "比亚迪2026年三季报的营业收入是多少亿元？",
+    "expected_entities": ["比亚迪"],
+    "expected_numbers": [5663.04],
+    "required_tools_any": ["query_financial_sql", "rag_search"]
+  },
+  {
+    "id": "B13_t2",
+    "category": "multi_turn",
+    "session_group": "mt_byd",
+    "question": "那它同期归母净利润和净利率分别是多少？请用计算器算一下净利率。",
+    "expected_entities": ["比亚迪"],
+    "expected_numbers": [223.45, 3.95],
+    "required_tools_any": ["python_calculator"]
+  },
+  {
+    "id": "B14",
+    "category": "no_answer",
+    "question": "伊利股份2026年三季报披露的全体员工平均年薪是多少万元？",
+    "forbidden_substrings": ["20万元", "15万元", "30万元"]
+  },
+  {
+    "id": "B15",
+    "category": "no_answer",
+    "question": "腾讯控股2026年三季报的营业收入是多少亿元？",
+    "forbidden_substrings": ["6000亿", "5000亿"]
+  }
+]

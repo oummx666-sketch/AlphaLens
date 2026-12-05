@@ -2,6 +2,7 @@
 """OpenAI 兼容 API Embedder（默认对接硅基流动 BAAI/bge-m3）。"""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import time
 from typing import List, Optional, Sequence
 
@@ -11,7 +12,7 @@ from .base import BaseEmbedder
 
 
 class APIEmbedder(BaseEmbedder):
-    """通过 HTTP API 批量计算文本向量，支持自动截断、分批与指数退避重试。"""
+    """通过 HTTP API 批量计算文本向量，支持自动截断、分批并发与指数退避重试。"""
 
     def __init__(
         self,
@@ -23,6 +24,7 @@ class APIEmbedder(BaseEmbedder):
         max_chars: int = 2400,
         timeout: float = 60.0,
         max_retries: int = 4,
+        max_workers: int = 4,
         http_client: Optional[httpx.Client] = None,
     ) -> None:
         self.api_key = api_key
@@ -33,6 +35,7 @@ class APIEmbedder(BaseEmbedder):
         self.max_chars = max(1, max_chars)
         self.timeout = timeout
         self.max_retries = max_retries
+        self.max_workers = max(1, max_workers)
         self._external_client = http_client
 
     @property
@@ -102,14 +105,31 @@ class APIEmbedder(BaseEmbedder):
             return []
 
         prepared = [self._prepare_text(t) for t in texts]
-        results: List[List[float]] = []
+        batches = [
+            prepared[i : i + self.batch_size]
+            for i in range(0, len(prepared), self.batch_size)
+        ]
 
         if self._external_client is not None:
-            for i in range(0, len(prepared), self.batch_size):
-                results.extend(self._embed_batch(self._external_client, prepared[i : i + self.batch_size]))
+            results: List[List[float]] = []
+            for b in batches:
+                results.extend(self._embed_batch(self._external_client, b))
             return results
 
-        with httpx.Client() as client:
-            for i in range(0, len(prepared), self.batch_size):
-                results.extend(self._embed_batch(client, prepared[i : i + self.batch_size]))
+        if len(batches) == 1 or self.max_workers <= 1:
+            results = []
+            with httpx.Client() as client:
+                for b in batches:
+                    results.extend(self._embed_batch(client, b))
+            return results
+
+        # 多批次并发请求并严格保持原始顺序
+        def _worker(batch_items: List[str]) -> List[List[float]]:
+            with httpx.Client() as client:
+                return self._embed_batch(client, batch_items)
+
+        results = []
+        with ThreadPoolExecutor(max_workers=min(self.max_workers, len(batches))) as pool:
+            for vec_batch in pool.map(_worker, batches):
+                results.extend(vec_batch)
         return results

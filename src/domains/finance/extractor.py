@@ -455,15 +455,31 @@ async def extract_and_save_financial_metrics(
     missing = [k for k in core_fields if rule_metrics.get(k) is None]
 
     if missing and llm_client is not None and not skip_structured:
-        # 只送前 4 页的文本与表格 Markdown 给 LLM 兜底，控成本且保证高精度
+        # 优先从前 18 页筛选包含「主要会计数据/营业收入」的核心页（年报前 4 页常为封面与目录）
+        key_pages = [
+            p
+            for p in pages[:18]
+            if any(
+                kw in (p.raw_text or "")
+                for kw in (
+                    "主要会计数据",
+                    "主要财务数据",
+                    "主要财务指标",
+                    "主要會計數據",
+                    "营业收入",
+                    "營業收入",
+                )
+            )
+        ][:5]
+        target_pages = key_pages if key_pages else pages[:4]
         snippets: List[str] = []
-        for p in pages[:4]:
+        for p in target_pages:
             snippets.append(f"=== 第{p.page_num}页 ===")
             for t in p.tables:
                 snippets.extend(t.to_markdown_chunks(max_chars=1600))
-            if p.clean_text:
-                snippets.append(p.clean_text[:1500])
-        context = "\n".join(snippets)[:9000]
+            if p.raw_text:
+                snippets.append(p.raw_text[:2200])
+        context = "\n".join(snippets)[:11000]
 
         prompt = (
             f"请从下面「{company_name}({stock_code}) {period}」财报前几页原文与表格中，"

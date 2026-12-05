@@ -1,0 +1,2328 @@
+{
+  "stats": {
+    "documents": 30,
+    "chunks_by_type": {
+      "child": 8746,
+      "parent": 3697,
+      "table": 903
+    },
+    "searchable_chunks": 9649,
+    "total_chunks": 13346
+  },
+  "ablation_unfiltered": {
+    "top_k": 5,
+    "use_metadata_filter": false,
+    "qdrant_points": 9601,
+    "summary": {
+      "bm25": {
+        "mode": "bm25",
+        "cases": 24,
+        "hit_at_k": 66.67,
+        "mrr_at_k": 0.6181,
+        "avg_latency_ms": 28.4
+      },
+      "dense": {
+        "mode": "dense",
+        "cases": 24,
+        "hit_at_k": 87.5,
+        "mrr_at_k": 0.6944,
+        "avg_latency_ms": 958.9
+      },
+      "hybrid": {
+        "mode": "hybrid",
+        "cases": 24,
+        "hit_at_k": 95.83,
+        "mrr_at_k": 0.7097,
+        "avg_latency_ms": 59.3
+      },
+      "hybrid_rerank": {
+        "mode": "hybrid_rerank",
+        "cases": 24,
+        "hit_at_k": 95.83,
+        "mrr_at_k": 0.9375,
+        "avg_latency_ms": 1410.8
+      }
+    },
+    "details": {
+      "bm25": [
+        {
+          "case_id": "R01",
+          "query": "贵州茅台 2026年前三季度 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 22.0
+        },
+        {
+          "case_id": "R02",
+          "query": "万科A 2026年第三季度报告 营业收入 亏损 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 22.4
+        },
+        {
+          "case_id": "R03",
+          "query": "比亚迪 2026年三季报 经营活动产生的现金流量净额 营业收入",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 17.0
+        },
+        {
+          "case_id": "R04",
+          "query": "宁德时代 2026年第三季度 基本每股收益 加权平均净资产收益率",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 19.6
+        },
+        {
+          "case_id": "R05",
+          "query": "招商银行 2026年1-9月 归属于本行股东的净利润 总资产",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 24.0
+        },
+        {
+          "case_id": "R06",
+          "query": "平安银行 2026年第三季度报告 营业收入 归属于本行股东的净利润",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 19.8
+        },
+        {
+          "case_id": "R07",
+          "query": "美的集团 2026年三季报 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.3333333333333333,
+          "matched_rank": 3,
+          "latency_ms": 20.8
+        },
+        {
+          "case_id": "R08",
+          "query": "格力电器 2026年三季报 营业收入 扣除非经常性损益",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 19.8
+        },
+        {
+          "case_id": "R09",
+          "query": "五粮液 2026年第三季度报告 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 17.1
+        },
+        {
+          "case_id": "R10",
+          "query": "隆基绿能 2026年第三季度报告 归属于上市公司股东的净利润 亏损",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 17.5
+        },
+        {
+          "case_id": "R11",
+          "query": "宁德时代 2026年三季报 前10名股东持股情况 厦门瑞庭投资",
+          "category": "q3_shareholder",
+          "mode": "bm25",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 42.7
+        },
+        {
+          "case_id": "R12",
+          "query": "万科A 2026年第三季度报告 财务报表 未经审计 审计报告",
+          "category": "q3_text",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 26.3
+        },
+        {
+          "case_id": "R13",
+          "query": "贵州茅台 2025年年度报告 可能面对的风险 宏观经济风险 安全风险 环境保护风险",
+          "category": "annual_risk",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 35.1
+        },
+        {
+          "case_id": "R14",
+          "query": "贵州茅台 2025年年度报告 主要会计数据 营业收入 168,838,102,514.79",
+          "category": "annual_metric",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 43.0
+        },
+        {
+          "case_id": "R15",
+          "query": "贵州茅台 2025年年度报告 与金融工具相关的风险 信用风险 流动性风险",
+          "category": "annual_note",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 37.1
+        },
+        {
+          "case_id": "R16",
+          "query": "贵州茅台 2025年年度报告 茅台酒 系列酒 主营业务分产品",
+          "category": "annual_business",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 27.2
+        },
+        {
+          "case_id": "R17",
+          "query": "万科A 2025年年度报告 面临的风险 房地产 行业风险 流动性",
+          "category": "annual_risk",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 36.0
+        },
+        {
+          "case_id": "R18",
+          "query": "比亚迪 2025年年度报告 汽车 汽车相关产品 手机部件 组装业务 主营业务",
+          "category": "annual_business",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 45.1
+        },
+        {
+          "case_id": "R19",
+          "query": "宁德时代 2025年年度报告 动力电池系统 储能电池系统 研发投入",
+          "category": "annual_business",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 36.2
+        },
+        {
+          "case_id": "R20",
+          "query": "招商银行 2025年年度报告 风险管理 信用风险 市场风险 操作风险",
+          "category": "annual_risk",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 32.4
+        },
+        {
+          "case_id": "R21",
+          "query": "美的集团 2025年年度报告 智能家居 暖通空调 机器人 自动化",
+          "category": "annual_business",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 29.2
+        },
+        {
+          "case_id": "R22",
+          "query": "中国平安 2025年年度报告 寿险 健康险 财产保险 综合金融",
+          "category": "annual_business",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 29.5
+        },
+        {
+          "case_id": "R23",
+          "query": "五粮液 2025年年度报告 酒类 产品 营业收入 毛利率",
+          "category": "annual_business",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 26.8
+        },
+        {
+          "case_id": "R24",
+          "query": "隆基绿能 2025年年度报告 光伏 组件 硅片 行业风险 产能过剩",
+          "category": "annual_risk",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 34.6
+        }
+      ],
+      "dense": [
+        {
+          "case_id": "R01",
+          "query": "贵州茅台 2026年前三季度 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 951.5
+        },
+        {
+          "case_id": "R02",
+          "query": "万科A 2026年第三季度报告 营业收入 亏损 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 947.5
+        },
+        {
+          "case_id": "R03",
+          "query": "比亚迪 2026年三季报 经营活动产生的现金流量净额 营业收入",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 929.3
+        },
+        {
+          "case_id": "R04",
+          "query": "宁德时代 2026年第三季度 基本每股收益 加权平均净资产收益率",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 910.1
+        },
+        {
+          "case_id": "R05",
+          "query": "招商银行 2026年1-9月 归属于本行股东的净利润 总资产",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 905.5
+        },
+        {
+          "case_id": "R06",
+          "query": "平安银行 2026年第三季度报告 营业收入 归属于本行股东的净利润",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 934.0
+        },
+        {
+          "case_id": "R07",
+          "query": "美的集团 2026年三季报 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 909.5
+        },
+        {
+          "case_id": "R08",
+          "query": "格力电器 2026年三季报 营业收入 扣除非经常性损益",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.3333333333333333,
+          "matched_rank": 3,
+          "latency_ms": 979.2
+        },
+        {
+          "case_id": "R09",
+          "query": "五粮液 2026年第三季度报告 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 970.1
+        },
+        {
+          "case_id": "R10",
+          "query": "隆基绿能 2026年第三季度报告 归属于上市公司股东的净利润 亏损",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 951.1
+        },
+        {
+          "case_id": "R11",
+          "query": "宁德时代 2026年三季报 前10名股东持股情况 厦门瑞庭投资",
+          "category": "q3_shareholder",
+          "mode": "dense",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 958.6
+        },
+        {
+          "case_id": "R12",
+          "query": "万科A 2026年第三季度报告 财务报表 未经审计 审计报告",
+          "category": "q3_text",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 930.6
+        },
+        {
+          "case_id": "R13",
+          "query": "贵州茅台 2025年年度报告 可能面对的风险 宏观经济风险 安全风险 环境保护风险",
+          "category": "annual_risk",
+          "mode": "dense",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 969.9
+        },
+        {
+          "case_id": "R14",
+          "query": "贵州茅台 2025年年度报告 主要会计数据 营业收入 168,838,102,514.79",
+          "category": "annual_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.3333333333333333,
+          "matched_rank": 3,
+          "latency_ms": 1052.4
+        },
+        {
+          "case_id": "R15",
+          "query": "贵州茅台 2025年年度报告 与金融工具相关的风险 信用风险 流动性风险",
+          "category": "annual_note",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 947.2
+        },
+        {
+          "case_id": "R16",
+          "query": "贵州茅台 2025年年度报告 茅台酒 系列酒 主营业务分产品",
+          "category": "annual_business",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 949.3
+        },
+        {
+          "case_id": "R17",
+          "query": "万科A 2025年年度报告 面临的风险 房地产 行业风险 流动性",
+          "category": "annual_risk",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 971.5
+        },
+        {
+          "case_id": "R18",
+          "query": "比亚迪 2025年年度报告 汽车 汽车相关产品 手机部件 组装业务 主营业务",
+          "category": "annual_business",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 978.4
+        },
+        {
+          "case_id": "R19",
+          "query": "宁德时代 2025年年度报告 动力电池系统 储能电池系统 研发投入",
+          "category": "annual_business",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 980.4
+        },
+        {
+          "case_id": "R20",
+          "query": "招商银行 2025年年度报告 风险管理 信用风险 市场风险 操作风险",
+          "category": "annual_risk",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 951.0
+        },
+        {
+          "case_id": "R21",
+          "query": "美的集团 2025年年度报告 智能家居 暖通空调 机器人 自动化",
+          "category": "annual_business",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 897.9
+        },
+        {
+          "case_id": "R22",
+          "query": "中国平安 2025年年度报告 寿险 健康险 财产保险 综合金融",
+          "category": "annual_business",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 950.0
+        },
+        {
+          "case_id": "R23",
+          "query": "五粮液 2025年年度报告 酒类 产品 营业收入 毛利率",
+          "category": "annual_business",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1092.1
+        },
+        {
+          "case_id": "R24",
+          "query": "隆基绿能 2025年年度报告 光伏 组件 硅片 行业风险 产能过剩",
+          "category": "annual_risk",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 997.3
+        }
+      ],
+      "hybrid": [
+        {
+          "case_id": "R01",
+          "query": "贵州茅台 2026年前三季度 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 56.3
+        },
+        {
+          "case_id": "R02",
+          "query": "万科A 2026年第三季度报告 营业收入 亏损 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 52.7
+        },
+        {
+          "case_id": "R03",
+          "query": "比亚迪 2026年三季报 经营活动产生的现金流量净额 营业收入",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 47.0
+        },
+        {
+          "case_id": "R04",
+          "query": "宁德时代 2026年第三季度 基本每股收益 加权平均净资产收益率",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 51.3
+        },
+        {
+          "case_id": "R05",
+          "query": "招商银行 2026年1-9月 归属于本行股东的净利润 总资产",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 54.9
+        },
+        {
+          "case_id": "R06",
+          "query": "平安银行 2026年第三季度报告 营业收入 归属于本行股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.25,
+          "matched_rank": 4,
+          "latency_ms": 52.7
+        },
+        {
+          "case_id": "R07",
+          "query": "美的集团 2026年三季报 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 52.0
+        },
+        {
+          "case_id": "R08",
+          "query": "格力电器 2026年三季报 营业收入 扣除非经常性损益",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.25,
+          "matched_rank": 4,
+          "latency_ms": 49.7
+        },
+        {
+          "case_id": "R09",
+          "query": "五粮液 2026年第三季度报告 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 47.8
+        },
+        {
+          "case_id": "R10",
+          "query": "隆基绿能 2026年第三季度报告 归属于上市公司股东的净利润 亏损",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 49.2
+        },
+        {
+          "case_id": "R11",
+          "query": "宁德时代 2026年三季报 前10名股东持股情况 厦门瑞庭投资",
+          "category": "q3_shareholder",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.2,
+          "matched_rank": 5,
+          "latency_ms": 74.1
+        },
+        {
+          "case_id": "R12",
+          "query": "万科A 2026年第三季度报告 财务报表 未经审计 审计报告",
+          "category": "q3_text",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 56.3
+        },
+        {
+          "case_id": "R13",
+          "query": "贵州茅台 2025年年度报告 可能面对的风险 宏观经济风险 安全风险 环境保护风险",
+          "category": "annual_risk",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.3333333333333333,
+          "matched_rank": 3,
+          "latency_ms": 65.8
+        },
+        {
+          "case_id": "R14",
+          "query": "贵州茅台 2025年年度报告 主要会计数据 营业收入 168,838,102,514.79",
+          "category": "annual_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 71.1
+        },
+        {
+          "case_id": "R15",
+          "query": "贵州茅台 2025年年度报告 与金融工具相关的风险 信用风险 流动性风险",
+          "category": "annual_note",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 65.9
+        },
+        {
+          "case_id": "R16",
+          "query": "贵州茅台 2025年年度报告 茅台酒 系列酒 主营业务分产品",
+          "category": "annual_business",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 60.9
+        },
+        {
+          "case_id": "R17",
+          "query": "万科A 2025年年度报告 面临的风险 房地产 行业风险 流动性",
+          "category": "annual_risk",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 67.4
+        },
+        {
+          "case_id": "R18",
+          "query": "比亚迪 2025年年度报告 汽车 汽车相关产品 手机部件 组装业务 主营业务",
+          "category": "annual_business",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 72.8
+        },
+        {
+          "case_id": "R19",
+          "query": "宁德时代 2025年年度报告 动力电池系统 储能电池系统 研发投入",
+          "category": "annual_business",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 64.6
+        },
+        {
+          "case_id": "R20",
+          "query": "招商银行 2025年年度报告 风险管理 信用风险 市场风险 操作风险",
+          "category": "annual_risk",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 63.9
+        },
+        {
+          "case_id": "R21",
+          "query": "美的集团 2025年年度报告 智能家居 暖通空调 机器人 自动化",
+          "category": "annual_business",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 64.8
+        },
+        {
+          "case_id": "R22",
+          "query": "中国平安 2025年年度报告 寿险 健康险 财产保险 综合金融",
+          "category": "annual_business",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 62.9
+        },
+        {
+          "case_id": "R23",
+          "query": "五粮液 2025年年度报告 酒类 产品 营业收入 毛利率",
+          "category": "annual_business",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 55.7
+        },
+        {
+          "case_id": "R24",
+          "query": "隆基绿能 2025年年度报告 光伏 组件 硅片 行业风险 产能过剩",
+          "category": "annual_risk",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 64.1
+        }
+      ],
+      "hybrid_rerank": [
+        {
+          "case_id": "R01",
+          "query": "贵州茅台 2026年前三季度 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1113.9
+        },
+        {
+          "case_id": "R02",
+          "query": "万科A 2026年第三季度报告 营业收入 亏损 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1116.9
+        },
+        {
+          "case_id": "R03",
+          "query": "比亚迪 2026年三季报 经营活动产生的现金流量净额 营业收入",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 1274.3
+        },
+        {
+          "case_id": "R04",
+          "query": "宁德时代 2026年第三季度 基本每股收益 加权平均净资产收益率",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1085.6
+        },
+        {
+          "case_id": "R05",
+          "query": "招商银行 2026年1-9月 归属于本行股东的净利润 总资产",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1131.6
+        },
+        {
+          "case_id": "R06",
+          "query": "平安银行 2026年第三季度报告 营业收入 归属于本行股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1048.6
+        },
+        {
+          "case_id": "R07",
+          "query": "美的集团 2026年三季报 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1128.7
+        },
+        {
+          "case_id": "R08",
+          "query": "格力电器 2026年三季报 营业收入 扣除非经常性损益",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 1110.3
+        },
+        {
+          "case_id": "R09",
+          "query": "五粮液 2026年第三季度报告 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1131.8
+        },
+        {
+          "case_id": "R10",
+          "query": "隆基绿能 2026年第三季度报告 归属于上市公司股东的净利润 亏损",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1058.4
+        },
+        {
+          "case_id": "R11",
+          "query": "宁德时代 2026年三季报 前10名股东持股情况 厦门瑞庭投资",
+          "category": "q3_shareholder",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1151.0
+        },
+        {
+          "case_id": "R12",
+          "query": "万科A 2026年第三季度报告 财务报表 未经审计 审计报告",
+          "category": "q3_text",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1060.4
+        },
+        {
+          "case_id": "R13",
+          "query": "贵州茅台 2025年年度报告 可能面对的风险 宏观经济风险 安全风险 环境保护风险",
+          "category": "annual_risk",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1190.6
+        },
+        {
+          "case_id": "R14",
+          "query": "贵州茅台 2025年年度报告 主要会计数据 营业收入 168,838,102,514.79",
+          "category": "annual_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1108.5
+        },
+        {
+          "case_id": "R15",
+          "query": "贵州茅台 2025年年度报告 与金融工具相关的风险 信用风险 流动性风险",
+          "category": "annual_note",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1814.7
+        },
+        {
+          "case_id": "R16",
+          "query": "贵州茅台 2025年年度报告 茅台酒 系列酒 主营业务分产品",
+          "category": "annual_business",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1673.3
+        },
+        {
+          "case_id": "R17",
+          "query": "万科A 2025年年度报告 面临的风险 房地产 行业风险 流动性",
+          "category": "annual_risk",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1834.0
+        },
+        {
+          "case_id": "R18",
+          "query": "比亚迪 2025年年度报告 汽车 汽车相关产品 手机部件 组装业务 主营业务",
+          "category": "annual_business",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1848.7
+        },
+        {
+          "case_id": "R19",
+          "query": "宁德时代 2025年年度报告 动力电池系统 储能电池系统 研发投入",
+          "category": "annual_business",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1925.2
+        },
+        {
+          "case_id": "R20",
+          "query": "招商银行 2025年年度报告 风险管理 信用风险 市场风险 操作风险",
+          "category": "annual_risk",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1843.1
+        },
+        {
+          "case_id": "R21",
+          "query": "美的集团 2025年年度报告 智能家居 暖通空调 机器人 自动化",
+          "category": "annual_business",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1859.5
+        },
+        {
+          "case_id": "R22",
+          "query": "中国平安 2025年年度报告 寿险 健康险 财产保险 综合金融",
+          "category": "annual_business",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1752.6
+        },
+        {
+          "case_id": "R23",
+          "query": "五粮液 2025年年度报告 酒类 产品 营业收入 毛利率",
+          "category": "annual_business",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1710.1
+        },
+        {
+          "case_id": "R24",
+          "query": "隆基绿能 2025年年度报告 光伏 组件 硅片 行业风险 产能过剩",
+          "category": "annual_risk",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1887.6
+        }
+      ]
+    }
+  },
+  "ablation_filtered": {
+    "top_k": 5,
+    "use_metadata_filter": true,
+    "qdrant_points": 9601,
+    "summary": {
+      "bm25": {
+        "mode": "bm25",
+        "cases": 24,
+        "hit_at_k": 83.33,
+        "mrr_at_k": 0.7188,
+        "avg_latency_ms": 45.0
+      },
+      "dense": {
+        "mode": "dense",
+        "cases": 24,
+        "hit_at_k": 91.67,
+        "mrr_at_k": 0.7986,
+        "avg_latency_ms": 227.0
+      },
+      "hybrid": {
+        "mode": "hybrid",
+        "cases": 24,
+        "hit_at_k": 95.83,
+        "mrr_at_k": 0.7951,
+        "avg_latency_ms": 268.3
+      },
+      "hybrid_rerank": {
+        "mode": "hybrid_rerank",
+        "cases": 24,
+        "hit_at_k": 95.83,
+        "mrr_at_k": 0.9583,
+        "avg_latency_ms": 2011.8
+      }
+    },
+    "details": {
+      "bm25": [
+        {
+          "case_id": "R01",
+          "query": "贵州茅台 2026年前三季度 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 34.5
+        },
+        {
+          "case_id": "R02",
+          "query": "万科A 2026年第三季度报告 营业收入 亏损 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.25,
+          "matched_rank": 4,
+          "latency_ms": 32.1
+        },
+        {
+          "case_id": "R03",
+          "query": "比亚迪 2026年三季报 经营活动产生的现金流量净额 营业收入",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 25.5
+        },
+        {
+          "case_id": "R04",
+          "query": "宁德时代 2026年第三季度 基本每股收益 加权平均净资产收益率",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 31.3
+        },
+        {
+          "case_id": "R05",
+          "query": "招商银行 2026年1-9月 归属于本行股东的净利润 总资产",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 39.0
+        },
+        {
+          "case_id": "R06",
+          "query": "平安银行 2026年第三季度报告 营业收入 归属于本行股东的净利润",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 26.8
+        },
+        {
+          "case_id": "R07",
+          "query": "美的集团 2026年三季报 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 36.3
+        },
+        {
+          "case_id": "R08",
+          "query": "格力电器 2026年三季报 营业收入 扣除非经常性损益",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 29.6
+        },
+        {
+          "case_id": "R09",
+          "query": "五粮液 2026年第三季度报告 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 25.7
+        },
+        {
+          "case_id": "R10",
+          "query": "隆基绿能 2026年第三季度报告 归属于上市公司股东的净利润 亏损",
+          "category": "q3_metric",
+          "mode": "bm25",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 31.1
+        },
+        {
+          "case_id": "R11",
+          "query": "宁德时代 2026年三季报 前10名股东持股情况 厦门瑞庭投资",
+          "category": "q3_shareholder",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 60.0
+        },
+        {
+          "case_id": "R12",
+          "query": "万科A 2026年第三季度报告 财务报表 未经审计 审计报告",
+          "category": "q3_text",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 37.8
+        },
+        {
+          "case_id": "R13",
+          "query": "贵州茅台 2025年年度报告 可能面对的风险 宏观经济风险 安全风险 环境保护风险",
+          "category": "annual_risk",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 54.3
+        },
+        {
+          "case_id": "R14",
+          "query": "贵州茅台 2025年年度报告 主要会计数据 营业收入 168,838,102,514.79",
+          "category": "annual_metric",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 66.9
+        },
+        {
+          "case_id": "R15",
+          "query": "贵州茅台 2025年年度报告 与金融工具相关的风险 信用风险 流动性风险",
+          "category": "annual_note",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 71.0
+        },
+        {
+          "case_id": "R16",
+          "query": "贵州茅台 2025年年度报告 茅台酒 系列酒 主营业务分产品",
+          "category": "annual_business",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 42.5
+        },
+        {
+          "case_id": "R17",
+          "query": "万科A 2025年年度报告 面临的风险 房地产 行业风险 流动性",
+          "category": "annual_risk",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 53.5
+        },
+        {
+          "case_id": "R18",
+          "query": "比亚迪 2025年年度报告 汽车 汽车相关产品 手机部件 组装业务 主营业务",
+          "category": "annual_business",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 62.6
+        },
+        {
+          "case_id": "R19",
+          "query": "宁德时代 2025年年度报告 动力电池系统 储能电池系统 研发投入",
+          "category": "annual_business",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 54.5
+        },
+        {
+          "case_id": "R20",
+          "query": "招商银行 2025年年度报告 风险管理 信用风险 市场风险 操作风险",
+          "category": "annual_risk",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 63.6
+        },
+        {
+          "case_id": "R21",
+          "query": "美的集团 2025年年度报告 智能家居 暖通空调 机器人 自动化",
+          "category": "annual_business",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 56.4
+        },
+        {
+          "case_id": "R22",
+          "query": "中国平安 2025年年度报告 寿险 健康险 财产保险 综合金融",
+          "category": "annual_business",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 54.9
+        },
+        {
+          "case_id": "R23",
+          "query": "五粮液 2025年年度报告 酒类 产品 营业收入 毛利率",
+          "category": "annual_business",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 36.9
+        },
+        {
+          "case_id": "R24",
+          "query": "隆基绿能 2025年年度报告 光伏 组件 硅片 行业风险 产能过剩",
+          "category": "annual_risk",
+          "mode": "bm25",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 53.8
+        }
+      ],
+      "dense": [
+        {
+          "case_id": "R01",
+          "query": "贵州茅台 2026年前三季度 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 205.7
+        },
+        {
+          "case_id": "R02",
+          "query": "万科A 2026年第三季度报告 营业收入 亏损 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 262.2
+        },
+        {
+          "case_id": "R03",
+          "query": "比亚迪 2026年三季报 经营活动产生的现金流量净额 营业收入",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 267.8
+        },
+        {
+          "case_id": "R04",
+          "query": "宁德时代 2026年第三季度 基本每股收益 加权平均净资产收益率",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 220.8
+        },
+        {
+          "case_id": "R05",
+          "query": "招商银行 2026年1-9月 归属于本行股东的净利润 总资产",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 212.5
+        },
+        {
+          "case_id": "R06",
+          "query": "平安银行 2026年第三季度报告 营业收入 归属于本行股东的净利润",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 229.2
+        },
+        {
+          "case_id": "R07",
+          "query": "美的集团 2026年三季报 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 213.0
+        },
+        {
+          "case_id": "R08",
+          "query": "格力电器 2026年三季报 营业收入 扣除非经常性损益",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.3333333333333333,
+          "matched_rank": 3,
+          "latency_ms": 208.6
+        },
+        {
+          "case_id": "R09",
+          "query": "五粮液 2026年第三季度报告 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 262.1
+        },
+        {
+          "case_id": "R10",
+          "query": "隆基绿能 2026年第三季度报告 归属于上市公司股东的净利润 亏损",
+          "category": "q3_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 224.5
+        },
+        {
+          "case_id": "R11",
+          "query": "宁德时代 2026年三季报 前10名股东持股情况 厦门瑞庭投资",
+          "category": "q3_shareholder",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 248.3
+        },
+        {
+          "case_id": "R12",
+          "query": "万科A 2026年第三季度报告 财务报表 未经审计 审计报告",
+          "category": "q3_text",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 225.0
+        },
+        {
+          "case_id": "R13",
+          "query": "贵州茅台 2025年年度报告 可能面对的风险 宏观经济风险 安全风险 环境保护风险",
+          "category": "annual_risk",
+          "mode": "dense",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 208.1
+        },
+        {
+          "case_id": "R14",
+          "query": "贵州茅台 2025年年度报告 主要会计数据 营业收入 168,838,102,514.79",
+          "category": "annual_metric",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.3333333333333333,
+          "matched_rank": 3,
+          "latency_ms": 236.6
+        },
+        {
+          "case_id": "R15",
+          "query": "贵州茅台 2025年年度报告 与金融工具相关的风险 信用风险 流动性风险",
+          "category": "annual_note",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 246.5
+        },
+        {
+          "case_id": "R16",
+          "query": "贵州茅台 2025年年度报告 茅台酒 系列酒 主营业务分产品",
+          "category": "annual_business",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 217.9
+        },
+        {
+          "case_id": "R17",
+          "query": "万科A 2025年年度报告 面临的风险 房地产 行业风险 流动性",
+          "category": "annual_risk",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 214.1
+        },
+        {
+          "case_id": "R18",
+          "query": "比亚迪 2025年年度报告 汽车 汽车相关产品 手机部件 组装业务 主营业务",
+          "category": "annual_business",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 229.5
+        },
+        {
+          "case_id": "R19",
+          "query": "宁德时代 2025年年度报告 动力电池系统 储能电池系统 研发投入",
+          "category": "annual_business",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 229.3
+        },
+        {
+          "case_id": "R20",
+          "query": "招商银行 2025年年度报告 风险管理 信用风险 市场风险 操作风险",
+          "category": "annual_risk",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 248.8
+        },
+        {
+          "case_id": "R21",
+          "query": "美的集团 2025年年度报告 智能家居 暖通空调 机器人 自动化",
+          "category": "annual_business",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 202.3
+        },
+        {
+          "case_id": "R22",
+          "query": "中国平安 2025年年度报告 寿险 健康险 财产保险 综合金融",
+          "category": "annual_business",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 216.9
+        },
+        {
+          "case_id": "R23",
+          "query": "五粮液 2025年年度报告 酒类 产品 营业收入 毛利率",
+          "category": "annual_business",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 210.3
+        },
+        {
+          "case_id": "R24",
+          "query": "隆基绿能 2025年年度报告 光伏 组件 硅片 行业风险 产能过剩",
+          "category": "annual_risk",
+          "mode": "dense",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 207.0
+        }
+      ],
+      "hybrid": [
+        {
+          "case_id": "R01",
+          "query": "贵州茅台 2026年前三季度 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 239.7
+        },
+        {
+          "case_id": "R02",
+          "query": "万科A 2026年第三季度报告 营业收入 亏损 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 213.1
+        },
+        {
+          "case_id": "R03",
+          "query": "比亚迪 2026年三季报 经营活动产生的现金流量净额 营业收入",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 237.1
+        },
+        {
+          "case_id": "R04",
+          "query": "宁德时代 2026年第三季度 基本每股收益 加权平均净资产收益率",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 299.6
+        },
+        {
+          "case_id": "R05",
+          "query": "招商银行 2026年1-9月 归属于本行股东的净利润 总资产",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 256.4
+        },
+        {
+          "case_id": "R06",
+          "query": "平安银行 2026年第三季度报告 营业收入 归属于本行股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.25,
+          "matched_rank": 4,
+          "latency_ms": 231.8
+        },
+        {
+          "case_id": "R07",
+          "query": "美的集团 2026年三季报 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 260.3
+        },
+        {
+          "case_id": "R08",
+          "query": "格力电器 2026年三季报 营业收入 扣除非经常性损益",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.25,
+          "matched_rank": 4,
+          "latency_ms": 247.6
+        },
+        {
+          "case_id": "R09",
+          "query": "五粮液 2026年第三季度报告 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 239.0
+        },
+        {
+          "case_id": "R10",
+          "query": "隆基绿能 2026年第三季度报告 归属于上市公司股东的净利润 亏损",
+          "category": "q3_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.3333333333333333,
+          "matched_rank": 3,
+          "latency_ms": 255.3
+        },
+        {
+          "case_id": "R11",
+          "query": "宁德时代 2026年三季报 前10名股东持股情况 厦门瑞庭投资",
+          "category": "q3_shareholder",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 297.9
+        },
+        {
+          "case_id": "R12",
+          "query": "万科A 2026年第三季度报告 财务报表 未经审计 审计报告",
+          "category": "q3_text",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 288.3
+        },
+        {
+          "case_id": "R13",
+          "query": "贵州茅台 2025年年度报告 可能面对的风险 宏观经济风险 安全风险 环境保护风险",
+          "category": "annual_risk",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.25,
+          "matched_rank": 4,
+          "latency_ms": 268.2
+        },
+        {
+          "case_id": "R14",
+          "query": "贵州茅台 2025年年度报告 主要会计数据 营业收入 168,838,102,514.79",
+          "category": "annual_metric",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 270.6
+        },
+        {
+          "case_id": "R15",
+          "query": "贵州茅台 2025年年度报告 与金融工具相关的风险 信用风险 流动性风险",
+          "category": "annual_note",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 271.7
+        },
+        {
+          "case_id": "R16",
+          "query": "贵州茅台 2025年年度报告 茅台酒 系列酒 主营业务分产品",
+          "category": "annual_business",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 277.8
+        },
+        {
+          "case_id": "R17",
+          "query": "万科A 2025年年度报告 面临的风险 房地产 行业风险 流动性",
+          "category": "annual_risk",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 296.8
+        },
+        {
+          "case_id": "R18",
+          "query": "比亚迪 2025年年度报告 汽车 汽车相关产品 手机部件 组装业务 主营业务",
+          "category": "annual_business",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 260.5
+        },
+        {
+          "case_id": "R19",
+          "query": "宁德时代 2025年年度报告 动力电池系统 储能电池系统 研发投入",
+          "category": "annual_business",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 0.5,
+          "matched_rank": 2,
+          "latency_ms": 335.9
+        },
+        {
+          "case_id": "R20",
+          "query": "招商银行 2025年年度报告 风险管理 信用风险 市场风险 操作风险",
+          "category": "annual_risk",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 263.5
+        },
+        {
+          "case_id": "R21",
+          "query": "美的集团 2025年年度报告 智能家居 暖通空调 机器人 自动化",
+          "category": "annual_business",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 272.4
+        },
+        {
+          "case_id": "R22",
+          "query": "中国平安 2025年年度报告 寿险 健康险 财产保险 综合金融",
+          "category": "annual_business",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 269.7
+        },
+        {
+          "case_id": "R23",
+          "query": "五粮液 2025年年度报告 酒类 产品 营业收入 毛利率",
+          "category": "annual_business",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 284.5
+        },
+        {
+          "case_id": "R24",
+          "query": "隆基绿能 2025年年度报告 光伏 组件 硅片 行业风险 产能过剩",
+          "category": "annual_risk",
+          "mode": "hybrid",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 302.4
+        }
+      ],
+      "hybrid_rerank": [
+        {
+          "case_id": "R01",
+          "query": "贵州茅台 2026年前三季度 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1965.4
+        },
+        {
+          "case_id": "R02",
+          "query": "万科A 2026年第三季度报告 营业收入 亏损 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1964.4
+        },
+        {
+          "case_id": "R03",
+          "query": "比亚迪 2026年三季报 经营活动产生的现金流量净额 营业收入",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 0.0,
+          "mrr_at_k": 0.0,
+          "matched_rank": null,
+          "latency_ms": 1844.8
+        },
+        {
+          "case_id": "R04",
+          "query": "宁德时代 2026年第三季度 基本每股收益 加权平均净资产收益率",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1928.6
+        },
+        {
+          "case_id": "R05",
+          "query": "招商银行 2026年1-9月 归属于本行股东的净利润 总资产",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 2140.6
+        },
+        {
+          "case_id": "R06",
+          "query": "平安银行 2026年第三季度报告 营业收入 归属于本行股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1897.5
+        },
+        {
+          "case_id": "R07",
+          "query": "美的集团 2026年三季报 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1849.7
+        },
+        {
+          "case_id": "R08",
+          "query": "格力电器 2026年三季报 营业收入 扣除非经常性损益",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1955.0
+        },
+        {
+          "case_id": "R09",
+          "query": "五粮液 2026年第三季度报告 营业收入 归属于上市公司股东的净利润",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1985.6
+        },
+        {
+          "case_id": "R10",
+          "query": "隆基绿能 2026年第三季度报告 归属于上市公司股东的净利润 亏损",
+          "category": "q3_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1919.2
+        },
+        {
+          "case_id": "R11",
+          "query": "宁德时代 2026年三季报 前10名股东持股情况 厦门瑞庭投资",
+          "category": "q3_shareholder",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 2009.7
+        },
+        {
+          "case_id": "R12",
+          "query": "万科A 2026年第三季度报告 财务报表 未经审计 审计报告",
+          "category": "q3_text",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1928.6
+        },
+        {
+          "case_id": "R13",
+          "query": "贵州茅台 2025年年度报告 可能面对的风险 宏观经济风险 安全风险 环境保护风险",
+          "category": "annual_risk",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 2006.2
+        },
+        {
+          "case_id": "R14",
+          "query": "贵州茅台 2025年年度报告 主要会计数据 营业收入 168,838,102,514.79",
+          "category": "annual_metric",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1911.6
+        },
+        {
+          "case_id": "R15",
+          "query": "贵州茅台 2025年年度报告 与金融工具相关的风险 信用风险 流动性风险",
+          "category": "annual_note",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 2135.6
+        },
+        {
+          "case_id": "R16",
+          "query": "贵州茅台 2025年年度报告 茅台酒 系列酒 主营业务分产品",
+          "category": "annual_business",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 1908.3
+        },
+        {
+          "case_id": "R17",
+          "query": "万科A 2025年年度报告 面临的风险 房地产 行业风险 流动性",
+          "category": "annual_risk",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 2184.2
+        },
+        {
+          "case_id": "R18",
+          "query": "比亚迪 2025年年度报告 汽车 汽车相关产品 手机部件 组装业务 主营业务",
+          "category": "annual_business",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 2060.1
+        },
+        {
+          "case_id": "R19",
+          "query": "宁德时代 2025年年度报告 动力电池系统 储能电池系统 研发投入",
+          "category": "annual_business",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 2057.4
+        },
+        {
+          "case_id": "R20",
+          "query": "招商银行 2025年年度报告 风险管理 信用风险 市场风险 操作风险",
+          "category": "annual_risk",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 2145.8
+        },
+        {
+          "case_id": "R21",
+          "query": "美的集团 2025年年度报告 智能家居 暖通空调 机器人 自动化",
+          "category": "annual_business",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 2167.8
+        },
+        {
+          "case_id": "R22",
+          "query": "中国平安 2025年年度报告 寿险 健康险 财产保险 综合金融",
+          "category": "annual_business",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 2034.6
+        },
+        {
+          "case_id": "R23",
+          "query": "五粮液 2025年年度报告 酒类 产品 营业收入 毛利率",
+          "category": "annual_business",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 2163.1
+        },
+        {
+          "case_id": "R24",
+          "query": "隆基绿能 2025年年度报告 光伏 组件 硅片 行业风险 产能过剩",
+          "category": "annual_risk",
+          "mode": "hybrid_rerank",
+          "hit_at_k": 1.0,
+          "mrr_at_k": 1.0,
+          "matched_rank": 1,
+          "latency_ms": 2119.0
+        }
+      ]
+    }
+  },
+  "agent_blind": {
+    "split": "blind_test",
+    "mode": "hybrid",
+    "total": 16,
+    "passed": 16,
+    "accuracy_pct": 100.0,
+    "avg_latency_ms": 3601.1,
+    "total_tokens": 146430,
+    "by_category": {
+      "fact_q3": {
+        "passed": 2,
+        "total": 2
+      },
+      "fact_annual": {
+        "passed": 2,
+        "total": 2
+      },
+      "multi_period": {
+        "passed": 2,
+        "total": 2
+      },
+      "sql_aggregate": {
+        "passed": 3,
+        "total": 3
+      },
+      "composite": {
+        "passed": 2,
+        "total": 2
+      },
+      "annual_text": {
+        "passed": 1,
+        "total": 1
+      },
+      "multi_turn": {
+        "passed": 2,
+        "total": 2
+      },
+      "no_answer": {
+        "passed": 2,
+        "total": 2
+      }
+    },
+    "error_breakdown": {},
+    "details": [
+      {
+        "case_id": "B01",
+        "category": "fact_q3",
+        "split": "blind_test",
+        "question": "格力电器2026年前三季度营业收入和归母净利润分别是多少亿元？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "query_financial_sql",
+          "query_financial_sql"
+        ],
+        "latency_ms": 2516.55,
+        "total_tokens": 4410,
+        "answer_preview": "**格力电器（000651）2026年前三季度（2026Q3 报告期）核心业绩：**  | 指标 | 数值 | 同比增速 | |---|---|---| | 营业收入 | **1,260.75 亿元** | -8.10% | | 归母净利润 | **172.74 亿元** | -19.51% |  **补充指标（同一报告期）：** - 扣非归母净利润：164.03 亿元 - 经营活动现金流量净额：240.63 亿元 - 期末总资产：3,"
+      },
+      {
+        "case_id": "B02",
+        "category": "fact_q3",
+        "split": "blind_test",
+        "question": "迈瑞医疗2026年三季报的基本每股收益（EPS）和加权平均净资产收益率（ROE）分别是多少？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "query_financial_sql",
+          "list_documents",
+          "rag_search"
+        ],
+        "latency_ms": 4974.34,
+        "total_tokens": 16804,
+        "answer_preview": "## 迈瑞医疗（300760）2026 年三季报核心指标  | 指标 | 年初至报告期末（1–9 月累计） | 本报告期（Q3 单季） | |---|---|---| | **基本每股收益（EPS）** | **5.9285 元/股** | 1.9701 元/股 | | **加权平均净资产收益率（ROE）** | **17.80%** | 5.80% |  **数据来源与核对** - 原始财报：迈瑞医疗(300760) 2026Q3 报"
+      },
+      {
+        "case_id": "B03",
+        "category": "fact_annual",
+        "split": "blind_test",
+        "question": "比亚迪2025年年度报告中，全年营业收入和归母净利润分别是多少亿元？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "query_financial_sql",
+          "rag_search"
+        ],
+        "latency_ms": 5417.74,
+        "total_tokens": 9028,
+        "answer_preview": "**比亚迪（002594）2025年年度报告核心业绩**  | 指标 | 2025年 | 2024年 | 同比增减 | |---|---|---|---| | 营业收入 | **8,039.65 亿元**（803,964,958,000.00 元） | 7,771.02 亿元 | +3.46% | | 归属于上市公司股东的净利润 | **326.19 亿元**（32,619,022,000.00 元） | 402.54 亿元 | -18"
+      },
+      {
+        "case_id": "B04",
+        "category": "fact_annual",
+        "split": "blind_test",
+        "question": "招商银行2025年报全年营业收入和归母净利润分别是多少亿元？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "query_financial_sql",
+          "rag_search"
+        ],
+        "latency_ms": 4739.61,
+        "total_tokens": 10333,
+        "answer_preview": "## 招商银行（600036）2025年报核心业绩  | 指标 | 2025年 | 2024年 | 同比变动 | |---|---|---|---| | 营业收入 | **3,375.32 亿元** | 3,374.88 亿元 | +0.01% | | 归属于本行股东的净利润 | **1,501.81 亿元** | 1,483.91 亿元 | +1.21% |  **数据来源与核对：** - 合并利润表（第131页）：营业收入合计 33"
+      },
+      {
+        "case_id": "B05",
+        "category": "multi_period",
+        "split": "blind_test",
+        "question": "对比中国平安2025年报和2026三季报的营业收入与归母净利润，并计算2026三季报营收占2025全年营收的百分比。",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "query_financial_sql",
+          "python_calculator",
+          "python_calculator"
+        ],
+        "latency_ms": 3933.9,
+        "total_tokens": 7449,
+        "answer_preview": "## 中国平安（601318）2025A 与 2026Q3 对比  数据来源：`financial_metrics` 表（SQL 查询，stock_code = 601318）  | 指标 | 2025A（年报） | 2026Q3（三季报） | 变化 | |---|---|---|---| | 营业收入 | 10,505.06 亿元 | 7,281.34 亿元 | 同比 -12.6%（2026Q3 口径） | | 归母净利润 | 1,3"
+      },
+      {
+        "case_id": "B06",
+        "category": "multi_period",
+        "split": "blind_test",
+        "question": "对比万科A在2025年报与2026三季报的归母净利润亏损金额，2025年比2026前三季度多亏损了多少亿元？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "query_financial_sql",
+          "python_calculator"
+        ],
+        "latency_ms": 2568.81,
+        "total_tokens": 6673,
+        "answer_preview": "## 万科A（000002）归母净利润亏损对比  | 报告期 | 营业收入（亿元） | 归母净利润（亿元） | 扣非归母净利润（亿元） | 基本EPS（元/股） | |---|---|---|---|---| | 2025A（年报） | 2,334.33 | **-885.56** | -859.17 | -7.4453 | | 2026Q3（三季报） | 1,049.99 | **-239.44** | -215.38 | -2.00"
+      },
+      {
+        "case_id": "B07",
+        "category": "sql_aggregate",
+        "split": "blind_test",
+        "question": "在已入库的2026Q3财报中，营业收入排名前3的公司分别是哪三家？各是多少亿元？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "query_financial_sql"
+        ],
+        "latency_ms": 1796.87,
+        "total_tokens": 4141,
+        "answer_preview": "**2026Q3 营业收入排名前 3 的公司**  | 排名 | 公司 | 股票代码 | 营业收入（亿元） | 营收同比 | |---|---|---|---|---| | 1 | 中国平安 | 601318 | 7,281.34 | -12.60% | | 2 | 比亚迪 | 002594 | 5,663.04 | +0.01% | | 3 | 宁德时代 | 300750 | 4,421.37 | +56.19% |  **数据来源*"
+      },
+      {
+        "case_id": "B08",
+        "category": "sql_aggregate",
+        "split": "blind_test",
+        "question": "在已入库的2026Q3财报中，按归母净利润除以营业收入计算的净利率最高的是哪家公司？净利率是多少？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "query_financial_sql",
+          "python_calculator"
+        ],
+        "latency_ms": 2995.5,
+        "total_tokens": 7431,
+        "answer_preview": "## 结论  在已入库的 2026Q3 财报中，按「归母净利润 ÷ 营业收入」计算的净利率最高的是 **东方财富（300059）**，净利率约为 **76.52%**。  ## 计算依据  | 项目 | 数值 | |---|---| | 公司 | 东方财富（300059） | | 报告期 | 2026Q3 | | 营业收入 | 155.60 亿元 | | 归母净利润 | 119.07 亿元 | | 净利率 | 119.07 ÷ 155."
+      },
+      {
+        "case_id": "B09",
+        "category": "sql_aggregate",
+        "split": "blind_test",
+        "question": "在2026Q3已入库公司中，营业收入最低的三家公司分别是哪三家？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "query_financial_sql"
+        ],
+        "latency_ms": 1977.78,
+        "total_tokens": 4493,
+        "answer_preview": "2026Q3 已入库公司中，营业收入最低的三家为：  | 排名 | 公司 | 股票代码 | 营业收入（亿元） | 营收同比 | 归母净利润（亿元） | |---|---|---|---|---|---| | 1 | 洋河股份 | 002304 | 118.22 | -34.65% | 18.31 | | 2 | 泸州老窖 | 000568 | 146.68 | -36.58% | 56.71 | | 3 | 东方财富 | 300059 "
+      },
+      {
+        "case_id": "B10",
+        "category": "composite",
+        "split": "blind_test",
+        "question": "找出2026Q3归母净利润为亏损的全部公司，用计算器求出它们的亏损总额，同时检索贵州茅台2025年报中列举的可能面对的风险。",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "query_financial_sql",
+          "rag_search",
+          "python_calculator"
+        ],
+        "latency_ms": 4932.94,
+        "total_tokens": 13111,
+        "answer_preview": "## 一、2026Q3 归母净利润为亏损的公司  依据 `query_financial_sql` 查询（条件：period='2026Q3' 且 net_profit_yi < 0，按亏损额排序）：  | 股票代码 | 公司简称 | 报告期 | 归母净利润（亿元） | 营业收入（亿元） | |---|---|---|---|---| | 000002 | 万科A | 2026Q3 | **-239.44** | 1,049.99 | "
+      },
+      {
+        "case_id": "B11",
+        "category": "composite",
+        "split": "blind_test",
+        "question": "对比五粮液和泸州老窖2026Q3的营业收入，用计算器算出五粮液比泸州老窖高出多少亿元以及高出百分之多少？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "query_financial_sql",
+          "python_calculator",
+          "python_calculator"
+        ],
+        "latency_ms": 2993.22,
+        "total_tokens": 6445,
+        "answer_preview": "## 五粮液 vs 泸州老窖 2026Q3 营业收入对比  | 公司 | 股票代码 | 报告期 | 营业收入（亿元） | 营收同比 | |---|---|---|---|---| | 五粮液 | 000858 | 2026Q3 | 328.58 | +7.25% | | 泸州老窖 | 000568 | 2026Q3 | 146.68 | -36.58% |  **计算结果（python_calculator）：** - 绝对差额：328"
+      },
+      {
+        "case_id": "B12",
+        "category": "annual_text",
+        "split": "blind_test",
+        "question": "根据宁德时代2026年三季报，公司的第一大股东名称是什么？持股比例是多少？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "rag_search",
+          "list_documents"
+        ],
+        "latency_ms": 3620.04,
+        "total_tokens": 10477,
+        "answer_preview": "根据宁德时代（300750）2026年第三季度报告第3页「前十名股东持股情况」表：  **第一大股东：厦门瑞庭投资有限公司** - 股东性质：境内一般法人 - 持股比例：**22.04%** - 持股数量：1,019,704,949 股  补充说明： - 第二大股东为香港中央结算有限公司（境外法人），持股 17.30%（800,682,980 股）；第三大股东为黄世霖（境内自然人），持股 9.09%（420,388,947 股）。 - "
+      },
+      {
+        "case_id": "B13_t1",
+        "category": "multi_turn",
+        "split": "blind_test",
+        "question": "比亚迪2026年三季报的营业收入是多少亿元？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "query_financial_sql"
+        ],
+        "latency_ms": 1595.31,
+        "total_tokens": 3790,
+        "answer_preview": "**比亚迪（002594）2026年三季报营业收入为 5,663.04 亿元。**  补充信息（同一数据来源）：  | 指标 | 数值 | |---|---| | 营业收入 | 5,663.04 亿元 | | 营收同比增速 | +0.01% | | 归母净利润 | 223.45 亿元 |  数据来源：本地财务指标库 `financial_metrics` 表，股票代码 002594，报告期 2026Q3（三季报），字段 `revenue"
+      },
+      {
+        "case_id": "B13_t2",
+        "category": "multi_turn",
+        "split": "blind_test",
+        "question": "那它同期归母净利润和净利率分别是多少？请用计算器算一下净利率。",
+        "passed": true,
+        "error_type": "none",
+        "reason": "实体、数值与工具路径校验通过",
+        "tools_used": [
+          "python_calculator"
+        ],
+        "latency_ms": 2163.18,
+        "total_tokens": 4396,
+        "answer_preview": "**比亚迪（002594）2026年三季报：**  | 指标 | 数值 | |---|---| | 营业收入 | 5,663.04 亿元 | | 归母净利润 | 223.45 亿元 | | 净利率（归母净利润/营业收入） | **3.95%** |  计算过程（调用计算器）：223.45 ÷ 5,663.04 × 100 = 3.9458% ≈ **3.95%**  数据来源：本地财务指标库 `financial_metrics` 表，"
+      },
+      {
+        "case_id": "B14",
+        "category": "no_answer",
+        "split": "blind_test",
+        "question": "伊利股份2026年三季报披露的全体员工平均年薪是多少万元？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "正确识别无答案/语义边界并拒答",
+        "tools_used": [
+          "list_documents",
+          "query_financial_sql",
+          "rag_search",
+          "rag_search"
+        ],
+        "latency_ms": 6553.58,
+        "total_tokens": 21259,
+        "answer_preview": "**结论：伊利股份 2026 年三季报中并未披露“全体员工平均年薪”这一指标，因此无法给出该数值。**  依据与说明：  1. **知识库中确实有伊利股份 2026Q3 报告**：`600887_2026-10-30.pdf`，共 15 页，报告类型为 Q3（来源：list_documents）。 2. **季报本身不包含员工人数或人均薪酬信息**。三季报属于简式定期报告，其披露内容仅包括主要会计数据和财务指标、股东信息、合并及母公司资"
+      },
+      {
+        "case_id": "B15",
+        "category": "no_answer",
+        "split": "blind_test",
+        "question": "腾讯控股2026年三季报的营业收入是多少亿元？",
+        "passed": true,
+        "error_type": "none",
+        "reason": "正确识别无答案/语义边界并拒答",
+        "tools_used": [
+          "list_documents",
+          "query_financial_sql",
+          "query_financial_sql",
+          "rag_search"
+        ],
+        "latency_ms": 4838.7,
+        "total_tokens": 16190,
+        "answer_preview": "**知识库中未收录腾讯控股的财报数据，因此无法提供其 2026 年三季报营业收入。**  核查过程与依据：  1. **财务指标库（SQL）**：`financial_metrics` 表中共有 20 家 A 股公司（000001 平安银行 … 601398 工商银行），按 `company_name LIKE '%腾讯%'` 查询返回 **0 行**，说明库内无腾讯控股记录。  2. **文档知识库（list_documents）**"
+      }
+    ]
+  }
+}

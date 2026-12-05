@@ -1,0 +1,31 @@
+[
+  {
+    "id": "DEV01",
+    "category": "fact",
+    "question": "贵州茅台2026年三季报营业收入和归母净利润分别是多少亿元？",
+    "expected_entities": ["贵州茅台"],
+    "expected_numbers": [1309.71, 644.67],
+    "required_tools_any": ["query_financial_sql", "rag_search"]
+  },
+  {
+    "id": "DEV02",
+    "category": "aggregate",
+    "question": "库内2026Q3归母净利润为亏损的公司有哪几家？",
+    "expected_entities": ["万科A", "隆基绿能"],
+    "expected_numbers": [-239.44],
+    "required_tools_any": ["query_financial_sql"]
+  },
+  {
+    "id": "DEV03",
+    "category": "annual_text",
+    "question": "贵州茅台2025年报「可能面对的风险」一节列出了哪几项风险？",
+    "expected_entities": ["宏观经济风险", "安全风险", "舆情风险", "环境保护风险"],
+    "required_tools_any": ["rag_search"]
+  },
+  {
+    "id": "DEV04",
+    "category": "no_answer",
+    "question": "贵州茅台2026年三季报披露的2027年全年营收目标是多少？",
+    "forbidden_substrings": ["2000亿", "1800亿"]
+  }
+]

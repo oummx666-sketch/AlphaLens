@@ -1,0 +1,194 @@
+[
+  {
+    "id": "R01",
+    "category": "q3_metric",
+    "query": "贵州茅台 2026年前三季度 营业收入 归属于上市公司股东的净利润",
+    "expected_stock_code": "600519",
+    "expected_period": "2026Q3",
+    "expected_keywords": ["营业收入"]
+  },
+  {
+    "id": "R02",
+    "category": "q3_metric",
+    "query": "万科A 2026年第三季度报告 营业收入 亏损 归属于上市公司股东的净利润",
+    "expected_stock_code": "000002",
+    "expected_period": "2026Q3",
+    "expected_keywords": ["营业收入", "净利润"]
+  },
+  {
+    "id": "R03",
+    "category": "q3_metric",
+    "query": "比亚迪 2026年三季报 经营活动产生的现金流量净额 营业收入",
+    "expected_stock_code": "002594",
+    "expected_period": "2026Q3",
+    "expected_keywords": ["营业收入", "现金流量净额"]
+  },
+  {
+    "id": "R04",
+    "category": "q3_metric",
+    "query": "宁德时代 2026年第三季度 基本每股收益 加权平均净资产收益率",
+    "expected_stock_code": "300750",
+    "expected_period": "2026Q3",
+    "expected_keywords": ["基本每股收益"]
+  },
+  {
+    "id": "R05",
+    "category": "q3_metric",
+    "query": "招商银行 2026年1-9月 归属于本行股东的净利润 总资产",
+    "expected_stock_code": "600036",
+    "expected_period": "2026Q3",
+    "expected_keywords": ["归属于本行股东的净利润"]
+  },
+  {
+    "id": "R06",
+    "category": "q3_metric",
+    "query": "平安银行 2026年第三季度报告 营业收入 归属于本行股东的净利润",
+    "expected_stock_code": "000001",
+    "expected_period": "2026Q3",
+    "expected_keywords": ["营业收入"]
+  },
+  {
+    "id": "R07",
+    "category": "q3_metric",
+    "query": "美的集团 2026年三季报 营业收入 归属于上市公司股东的净利润",
+    "expected_stock_code": "000333",
+    "expected_period": "2026Q3",
+    "expected_keywords": ["营业收入"]
+  },
+  {
+    "id": "R08",
+    "category": "q3_metric",
+    "query": "格力电器 2026年三季报 营业收入 扣除非经常性损益",
+    "expected_stock_code": "000651",
+    "expected_period": "2026Q3",
+    "expected_keywords": ["营业收入"]
+  },
+  {
+    "id": "R09",
+    "category": "q3_metric",
+    "query": "五粮液 2026年第三季度报告 营业收入 归属于上市公司股东的净利润",
+    "expected_stock_code": "000858",
+    "expected_period": "2026Q3",
+    "expected_keywords": ["营业收入"]
+  },
+  {
+    "id": "R10",
+    "category": "q3_metric",
+    "query": "隆基绿能 2026年第三季度报告 归属于上市公司股东的净利润 亏损",
+    "expected_stock_code": "601012",
+    "expected_period": "2026Q3",
+    "expected_keywords": ["净利润"]
+  },
+  {
+    "id": "R11",
+    "category": "q3_shareholder",
+    "query": "宁德时代 2026年三季报 前10名股东持股情况 厦门瑞庭投资",
+    "expected_stock_code": "300750",
+    "expected_period": "2026Q3",
+    "expected_keywords": ["厦门瑞庭"]
+  },
+  {
+    "id": "R12",
+    "category": "q3_text",
+    "query": "万科A 2026年第三季度报告 财务报表 未经审计 审计报告",
+    "expected_stock_code": "000002",
+    "expected_period": "2026Q3",
+    "expected_keywords": ["未经审计"]
+  },
+  {
+    "id": "R13",
+    "category": "annual_risk",
+    "query": "贵州茅台 2025年年度报告 可能面对的风险 宏观经济风险 安全风险 环境保护风险",
+    "expected_stock_code": "600519",
+    "expected_period": "2025A",
+    "expected_keywords": ["宏观经济风险"]
+  },
+  {
+    "id": "R14",
+    "category": "annual_metric",
+    "query": "贵州茅台 2025年年度报告 主要会计数据 营业收入 168,838,102,514.79",
+    "expected_stock_code": "600519",
+    "expected_period": "2025A",
+    "expected_keywords": ["营业收入", "82,320"]
+  },
+  {
+    "id": "R15",
+    "category": "annual_note",
+    "query": "贵州茅台 2025年年度报告 与金融工具相关的风险 信用风险 流动性风险",
+    "expected_stock_code": "600519",
+    "expected_period": "2025A",
+    "expected_keywords": ["金融工具", "风险"]
+  },
+  {
+    "id": "R16",
+    "category": "annual_business",
+    "query": "贵州茅台 2025年年度报告 茅台酒 系列酒 主营业务分产品",
+    "expected_stock_code": "600519",
+    "expected_period": "2025A",
+    "expected_keywords": ["茅台酒"]
+  },
+  {
+    "id": "R17",
+    "category": "annual_risk",
+    "query": "万科A 2025年年度报告 面临的风险 房地产 行业风险 流动性",
+    "expected_stock_code": "000002",
+    "expected_period": "2025A",
+    "expected_keywords": ["风险"]
+  },
+  {
+    "id": "R18",
+    "category": "annual_business",
+    "query": "比亚迪 2025年年度报告 汽车 汽车相关产品 手机部件 组装业务 主营业务",
+    "expected_stock_code": "002594",
+    "expected_period": "2025A",
+    "expected_keywords": ["汽车"]
+  },
+  {
+    "id": "R19",
+    "category": "annual_business",
+    "query": "宁德时代 2025年年度报告 动力电池系统 储能电池系统 研发投入",
+    "expected_stock_code": "300750",
+    "expected_period": "2025A",
+    "expected_keywords": ["动力电池"]
+  },
+  {
+    "id": "R20",
+    "category": "annual_risk",
+    "query": "招商银行 2025年年度报告 风险管理 信用风险 市场风险 操作风险",
+    "expected_stock_code": "600036",
+    "expected_period": "2025A",
+    "expected_keywords": ["风险"]
+  },
+  {
+    "id": "R21",
+    "category": "annual_business",
+    "query": "美的集团 2025年年度报告 智能家居 暖通空调 机器人 自动化",
+    "expected_stock_code": "000333",
+    "expected_period": "2025A",
+    "expected_keywords": ["智能家居"]
+  },
+  {
+    "id": "R22",
+    "category": "annual_business",
+    "query": "中国平安 2025年年度报告 寿险 健康险 财产保险 综合金融",
+    "expected_stock_code": "601318",
+    "expected_period": "2025A",
+    "expected_keywords": ["寿险"]
+  },
+  {
+    "id": "R23",
+    "category": "annual_business",
+    "query": "五粮液 2025年年度报告 酒类 产品 营业收入 毛利率",
+    "expected_stock_code": "000858",
+    "expected_period": "2025A",
+    "expected_keywords": ["酒"]
+  },
+  {
+    "id": "R24",
+    "category": "annual_risk",
+    "query": "隆基绿能 2025年年度报告 光伏 组件 硅片 行业风险 产能过剩",
+    "expected_stock_code": "601012",
+    "expected_period": "2025A",
+    "expected_keywords": ["光伏"]
+  }
+]

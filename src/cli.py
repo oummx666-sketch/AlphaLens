@@ -26,6 +26,12 @@ from src.core.retrieval import (
 from src.core.storage import SQLiteStore
 from src.domains.base import DomainPlugin, GeneralPlugin
 from src.domains.finance import FinancePlugin
+from src.domains.finance.fetcher import fetch_cninfo_reports
+from src.eval import (
+    render_eval_markdown,
+    run_agent_benchmark,
+    run_retrieval_ablation,
+)
 
 
 def _build_plugin(domain: str) -> DomainPlugin:
@@ -381,6 +387,87 @@ async def _cmd_chat(args: argparse.Namespace) -> None:
         sqlite_store.close()
 
 
+async def _cmd_eval(args: argparse.Namespace) -> None:
+    import json
+
+    from src.api.deps import AppContainer
+
+    container = AppContainer()
+    try:
+        stats = container.sqlite_store.get_stats()
+        ablation_unfiltered = None
+        ablation_filtered = None
+        agent_blind = None
+
+        if args.retrieval_file:
+            r_cases = json.loads(Path(args.retrieval_file).read_text(encoding="utf-8"))
+            modes = tuple(m.strip() for m in args.modes.split(",") if m.strip())
+            print(
+                f"[Eval] 运行全库无过滤检索消融 ({len(r_cases)} 题, modes={modes})...",
+                flush=True,
+            )
+            ablation_unfiltered = run_retrieval_ablation(
+                container, r_cases, modes=modes, top_k=args.top_k, use_metadata_filter=False  # type: ignore[arg-type]
+            )
+            print("[Eval] 运行带 Metadata 过滤检索消融...", flush=True)
+            ablation_filtered = run_retrieval_ablation(
+                container, r_cases, modes=modes, top_k=args.top_k, use_metadata_filter=True  # type: ignore[arg-type]
+            )
+
+        if args.agent_file:
+            a_cases = json.loads(Path(args.agent_file).read_text(encoding="utf-8"))
+            print(
+                f"[Eval] 运行端到端 Agent 盲测评测 ({len(a_cases)} 题, split={args.split})...",
+                flush=True,
+            )
+            agent_blind = await run_agent_benchmark(
+                container, a_cases, split=args.split, domain="finance", mode="hybrid"
+            )
+
+        md = render_eval_markdown(
+            stats=stats,
+            ablation_unfiltered=ablation_unfiltered,
+            ablation_filtered=ablation_filtered,
+            agent_blind=agent_blind,
+        )
+        out_md = Path(args.output_md)
+        out_md.parent.mkdir(parents=True, exist_ok=True)
+        out_md.write_text(md, encoding="utf-8")
+
+        out_json = out_md.with_suffix(".json")
+        out_json.write_text(
+            json.dumps(
+                {
+                    "stats": stats,
+                    "ablation_unfiltered": ablation_unfiltered,
+                    "ablation_filtered": ablation_filtered,
+                    "agent_blind": agent_blind,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        print(f"[Eval] 报告已写入: {out_md}", flush=True)
+        print(md, flush=True)
+    finally:
+        await container.close()
+
+
+def _cmd_fetch(args: argparse.Namespace) -> None:
+    codes = [c.strip() for c in args.codes.split(",") if c.strip()]
+    years = [int(y.strip()) for y in args.years.split(",") if y.strip()]
+    rtypes = [r.strip().upper() for r in args.types.split(",") if r.strip()]
+    results = fetch_cninfo_reports(
+        codes, years=years, report_types=rtypes, output_dir=args.output
+    )
+    for r in results:
+        print(
+            f"  {r.stock_code} {r.year}{r.report_type:<2} -> {r.status.upper():<10} {r.file_path or r.message}",
+            flush=True,
+        )
+
+
 def main() -> None:
     ensure_utf8_stdout()
     parser = argparse.ArgumentParser(description="AlphaLens CLI")
@@ -430,6 +517,20 @@ def main() -> None:
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--port", type=int, default=8000)
 
+    p_fetch = sub.add_parser("fetch", help="通过巨潮接口批量下载多期财报 PDF")
+    p_fetch.add_argument("--codes", required=True, help="逗号分隔 6 位股票代码，如 600519,000858")
+    p_fetch.add_argument("--years", default="2025,2026", help="逗号分隔年份")
+    p_fetch.add_argument("--types", default="A,Q3", help="逗号分隔报告类型 A,Q3,H1,Q1")
+    p_fetch.add_argument("--output", default="data/fetched_pdfs")
+
+    p_eval = sub.add_parser("eval", help="运行无泄露检索四模式消融与 Agent 盲测评测")
+    p_eval.add_argument("--retrieval-file", default=None, help="检索消融题库 JSON")
+    p_eval.add_argument("--agent-file", default=None, help="端到端盲测题库 JSON")
+    p_eval.add_argument("--split", default="blind_test")
+    p_eval.add_argument("--modes", default="bm25,dense,hybrid,hybrid_rerank")
+    p_eval.add_argument("--top-k", type=int, default=5)
+    p_eval.add_argument("--output-md", default="eval_reports/m4_eval_report.md")
+
     args = parser.parse_args()
     if args.command == "ingest":
         asyncio.run(_cmd_ingest(args))
@@ -447,6 +548,10 @@ def main() -> None:
         import uvicorn
 
         uvicorn.run("src.api.server:app", host=args.host, port=args.port, reload=False)
+    elif args.command == "fetch":
+        _cmd_fetch(args)
+    elif args.command == "eval":
+        asyncio.run(_cmd_eval(args))
 
 
 if __name__ == "__main__":
