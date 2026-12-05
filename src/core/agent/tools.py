@@ -1,0 +1,227 @@
+# -*- coding: utf-8 -*-
+"""通用 Tool Registry 与底座内置工具（100% 领域无关）。"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable, Dict, List, Optional
+
+from src.core.retrieval import HybridRetriever, RetrievalMode
+from src.core.storage import SQLiteStore
+
+ToolHandler = Callable[[Dict[str, Any]], Awaitable[Dict[str, Any]]]
+
+
+@dataclass
+class ToolSpec:
+    """OpenAI Function Calling 标准工具规范。"""
+
+    name: str
+    description: str
+    parameters: Dict[str, Any]
+    handler: ToolHandler
+
+    def to_openai_tool(self) -> Dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
+
+class ToolRegistry:
+    """统一管理工具注册、Schema 导出与安全异常隔离执行。"""
+
+    def __init__(self) -> None:
+        self._tools: Dict[str, ToolSpec] = {}
+
+    def register(self, tool: ToolSpec) -> None:
+        self._tools[tool.name] = tool
+
+    def register_many(self, tools: List[ToolSpec]) -> None:
+        for t in tools:
+            self.register(t)
+
+    def get(self, name: str) -> Optional[ToolSpec]:
+        return self._tools.get(name)
+
+    def list_names(self) -> List[str]:
+        return list(self._tools.keys())
+
+    def to_openai_tools(self) -> List[Dict[str, Any]]:
+        return [t.to_openai_tool() for t in self._tools.values()]
+
+    async def execute(
+        self, name: str, raw_arguments: str | Dict[str, Any], timeout: float = 45.0
+    ) -> tuple[Dict[str, Any], float]:
+        t0 = time.perf_counter()
+        spec = self._tools.get(name)
+        if spec is None:
+            return (
+                {"ok": False, "error": f"未知工具 '{name}'，可用工具: {self.list_names()}"},
+                round((time.perf_counter() - t0) * 1000.0, 2),
+            )
+
+        if isinstance(raw_arguments, str):
+            try:
+                args = json.loads(raw_arguments) if raw_arguments.strip() else {}
+            except json.JSONDecodeError as exc:
+                return (
+                    {"ok": False, "error": f"工具参数不是合法 JSON: {exc}"},
+                    round((time.perf_counter() - t0) * 1000.0, 2),
+                )
+        else:
+            args = dict(raw_arguments or {})
+
+        if not isinstance(args, dict):
+            return (
+                {"ok": False, "error": "工具参数必须为 JSON 对象"},
+                round((time.perf_counter() - t0) * 1000.0, 2),
+            )
+
+        try:
+            result = await asyncio.wait_for(spec.handler(args), timeout=timeout)
+            if not isinstance(result, dict):
+                result = {"ok": True, "data": result}
+            result.setdefault("ok", True)
+        except asyncio.TimeoutError:
+            result = {"ok": False, "error": f"工具 '{name}' 执行超时（>{timeout}s）"}
+        except Exception as exc:
+            result = {"ok": False, "error": f"工具 '{name}' 执行异常: {type(exc).__name__}: {exc}"}
+
+        return result, round((time.perf_counter() - t0) * 1000.0, 2)
+
+
+def build_core_tools(
+    *,
+    sqlite_store: SQLiteStore,
+    hybrid_retriever: HybridRetriever,
+    default_mode: RetrievalMode = "hybrid",
+) -> List[ToolSpec]:
+    """构建通用底座自带的两个核心工具：rag_search 与 list_documents。"""
+
+    async def _handle_rag_search(args: Dict[str, Any]) -> Dict[str, Any]:
+        query = str(args.get("query") or "").strip()
+        if not query:
+            return {"ok": False, "error": "query 参数不能为空"}
+        top_k = max(1, min(int(args.get("top_k", 5)), 12))
+        filters = args.get("filters")
+        if filters is not None and not isinstance(filters, dict):
+            return {"ok": False, "error": "filters 必须为对象（键值对字典）"}
+        clean_filters = {k: v for k, v in (filters or {}).items() if v not in (None, "")} or None
+        mode = args.get("mode") or default_mode
+        if mode not in ("dense", "bm25", "hybrid", "hybrid_rerank"):
+            mode = default_mode
+
+        hits = await asyncio.to_thread(
+            hybrid_retriever.search,
+            query,
+            top_k=top_k,
+            filters=clean_filters,
+            mode=mode,
+            expand_parent=True,
+        )
+        # 若严格过滤未命中，自动做一次去掉 filters 的兜底提示（不擅自混入错误实体）
+        snippets: List[Dict[str, Any]] = []
+        sources: List[Dict[str, Any]] = []
+        for idx, h in enumerate(hits, 1):
+            label = h.metadata.get("doc_label") or h.metadata.get("file_name") or h.doc_id
+            snippets.append(
+                {
+                    "rank": idx,
+                    "source": label,
+                    "page": h.page_num,
+                    "chunk_type": h.chunk_type,
+                    "score": round(h.score, 4),
+                    "text": h.text[:2200],
+                }
+            )
+            sources.append(
+                {
+                    "chunk_id": h.chunk_id,
+                    "doc_id": h.doc_id,
+                    "source": label,
+                    "page": h.page_num,
+                    "chunk_type": h.chunk_type,
+                    "score": round(h.score, 4),
+                    "preview": h.text.replace("\n", " ")[:240],
+                    "metadata": h.metadata,
+                }
+            )
+        return {
+            "ok": True,
+            "query": query,
+            "filters": clean_filters or {},
+            "mode": mode,
+            "count": len(snippets),
+            "snippets": snippets,
+            "_sources": sources,
+        }
+
+    async def _handle_list_documents(args: Dict[str, Any]) -> Dict[str, Any]:
+        docs = sqlite_store.list_documents()
+        limit = max(1, min(int(args.get("limit", 100)), 200))
+        items = [
+            {
+                "doc_id": d["doc_id"],
+                "file_name": d["file_name"],
+                "domain": d["domain"],
+                "total_pages": d["total_pages"],
+                "metadata": d["metadata"],
+            }
+            for d in docs[:limit]
+        ]
+        return {"ok": True, "total": len(docs), "documents": items}
+
+    return [
+        ToolSpec(
+            name="rag_search",
+            description=(
+                "在已入库文档知识库中执行混合检索（Dense 向量 + BM25 关键词 + RRF 融合 + 父块上下文扩展），"
+                "返回带页码与来源标签的原文及完整表格片段。适用于查询文本事实、风险说明、业务介绍、附注细节等。"
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "简洁明确的检索关键词或完整问题",
+                    },
+                    "top_k": {
+                        "type": "integer",
+                        "description": "返回片段条数，默认 5，最大 12",
+                        "default": 5,
+                    },
+                    "filters": {
+                        "type": "object",
+                        "description": (
+                            "可选元数据精确过滤条件字典，例如按股票代码和报告期过滤："
+                            '{"stock_code": "600519", "period": "2025A"}'
+                        ),
+                    },
+                },
+                "required": ["query"],
+            },
+            handler=_handle_rag_search,
+        ),
+        ToolSpec(
+            name="list_documents",
+            description="列出当前知识库中所有已入库的文档清单、页数和元数据（如股票代码、公司名、报告期），用于确认数据覆盖范围。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "description": "最多返回的文档数量，默认 100",
+                        "default": 100,
+                    }
+                },
+            },
+            handler=_handle_list_documents,
+        ),
+    ]

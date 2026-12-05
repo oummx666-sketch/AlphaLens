@@ -4,15 +4,19 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from src.core.ingestion.models import ParsedPage, TableRuleSet
 from src.core.llm import LLMClient
 from src.core.storage import SQLiteStore
 
+if TYPE_CHECKING:
+    from src.core.agent.tools import ToolSpec
+    from src.core.retrieval import HybridRetriever
+
 
 class DomainPlugin(ABC):
-    """垂直领域插件契约，负责向通用底座注入词典、解析规则、元数据抽取及后处理逻辑。"""
+    """垂直领域插件契约，负责向通用底座注入词典、解析规则、元数据抽取、工具与系统提示扩展。"""
 
     @property
     @abstractmethod
@@ -24,6 +28,18 @@ class DomainPlugin(ABC):
 
     def get_table_rules(self) -> Optional[TableRuleSet]:
         return None
+
+    def get_tools(
+        self,
+        sqlite_store: SQLiteStore,
+        hybrid_retriever: Optional["HybridRetriever"] = None,
+    ) -> List["ToolSpec"]:
+        """返回领域专属 Agent 工具列表（默认无额外工具）。"""
+        return []
+
+    def get_system_prompt_addon(self) -> str:
+        """返回追加到通用底座 System Prompt 之后的领域分析规范。"""
+        return ""
 
     def extract_doc_metadata(
         self, pdf_path: Path, pages: List[ParsedPage]

@@ -7,11 +7,22 @@ import asyncio
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from src.core.agent import (
+    AgentEngine,
+    ConversationMemory,
+    ToolRegistry,
+    build_core_tools,
+)
 from src.core.config import ensure_utf8_stdout, get_settings
 from src.core.embeddings import create_embedder
 from src.core.ingestion import IngestionPipeline, extract_pdf_pages
 from src.core.llm import LLMClient
-from src.core.retrieval import BM25Index, QdrantVectorStore
+from src.core.retrieval import (
+    APIReranker,
+    BM25Index,
+    HybridRetriever,
+    QdrantVectorStore,
+)
 from src.core.storage import SQLiteStore
 from src.domains.base import DomainPlugin, GeneralPlugin
 from src.domains.finance import FinancePlugin
@@ -231,6 +242,145 @@ async def _cmd_refresh_metrics(args: argparse.Namespace) -> None:
         sqlite_store.close()
 
 
+def _build_agent_runtime(domain: str, mode: str = "hybrid"):
+    settings = get_settings()
+    settings.ensure_dirs()
+    plugin = _build_plugin(domain)
+    sqlite_store = SQLiteStore(settings.sqlite_path)
+    vector_store = QdrantVectorStore(
+        path=settings.qdrant_path,
+        collection_name=settings.qdrant_collection,
+        vector_dim=settings.embedding_dim,
+    )
+    embedder = create_embedder(settings)
+    bm25 = BM25Index(user_dict_paths=plugin.get_user_dict_paths())
+    reranker = (
+        APIReranker(
+            api_key=settings.siliconflow_api_key,
+            api_url=settings.rerank_api_url,
+            model=settings.rerank_model,
+        )
+        if settings.siliconflow_api_key
+        else None
+    )
+    retriever = HybridRetriever(
+        sqlite_store=sqlite_store,
+        vector_store=vector_store,
+        embedder=embedder,
+        bm25_index=bm25,
+        reranker=reranker,
+        rrf_k=settings.rrf_k,
+    )
+    retriever.refresh_bm25()
+
+    llm_client = LLMClient(
+        api_key=settings.deepseek_api_key,
+        base_url=settings.llm_base_url,
+        model=settings.llm_model,
+        timeout=settings.llm_timeout_seconds,
+        max_retries=settings.llm_max_retries,
+    )
+    registry = ToolRegistry()
+    registry.register_many(
+        build_core_tools(
+            sqlite_store=sqlite_store,
+            hybrid_retriever=retriever,
+            default_mode=mode,  # type: ignore[arg-type]
+        )
+    )
+    registry.register_many(plugin.get_tools(sqlite_store, retriever))
+
+    memory = ConversationMemory(
+        sqlite_store=sqlite_store, window_turns=settings.memory_window_turns
+    )
+    agent = AgentEngine(
+        llm_client=llm_client,
+        tool_registry=registry,
+        memory=memory,
+        sqlite_store=sqlite_store,
+        system_prompt_addon=plugin.get_system_prompt_addon(),
+        max_steps=settings.agent_max_steps,
+    )
+    return agent, llm_client, vector_store, sqlite_store
+
+
+async def _run_single_ask(
+    agent: AgentEngine, question: str, session_id: Optional[str], domain: str
+) -> str:
+    final_sid = session_id or ""
+    print(f"\n[问题] {question}", flush=True)
+    async for ev in agent.run_stream(question, session_id=session_id, domain=domain):
+        etype = ev.get("event")
+        if etype == "trace_start":
+            final_sid = ev["session_id"]
+            print(f"[Trace] {ev['trace_id']} | Session: {final_sid}", flush=True)
+        elif etype == "query_rewritten":
+            print(f"[Query改写] {ev['rewritten']}", flush=True)
+        elif etype == "tool_start":
+            print(
+                f"  -> Step {ev['step']} 调用工具 `{ev['tool_name']}` 参数={ev['arguments']}",
+                flush=True,
+            )
+        elif etype == "tool_end":
+            status = "OK" if ev["ok"] else "ERR"
+            print(
+                f"  <- Step {ev['step']} `{ev['tool_name']}` [{status}] ({ev['latency_ms']:.0f}ms)",
+                flush=True,
+            )
+        elif etype == "done":
+            res = ev["result"]
+            print("\n" + "=" * 68, flush=True)
+            print(res["answer"], flush=True)
+            print("=" * 68, flush=True)
+            if res["sources"]:
+                print(f"[引用来源 ({len(res['sources'])} 条)]", flush=True)
+                for idx, s in enumerate(res["sources"][:8], 1):
+                    print(
+                        f"  [{idx}] {s['source']} 第{s['page']}页 ({s['chunk_type']}, score={s['score']})",
+                        flush=True,
+                    )
+            u = res["usage"]
+            print(
+                f"[统计] 工具步数={len(res['tool_steps'])} | 总耗时={res['latency_ms']:.0f}ms | "
+                f"Tokens={u['total_tokens']} (in={u['prompt_tokens']}, out={u['completion_tokens']})",
+                flush=True,
+            )
+    return final_sid
+
+
+async def _cmd_ask(args: argparse.Namespace) -> None:
+    agent, llm_client, vector_store, sqlite_store = _build_agent_runtime(
+        args.domain, args.mode
+    )
+    try:
+        await _run_single_ask(agent, args.question, args.session, args.domain)
+    finally:
+        await llm_client.close()
+        vector_store.close()
+        sqlite_store.close()
+
+
+async def _cmd_chat(args: argparse.Namespace) -> None:
+    agent, llm_client, vector_store, sqlite_store = _build_agent_runtime(
+        args.domain, args.mode
+    )
+    sid = args.session
+    print("[AlphaLens 多轮交互模式] 输入问题开始对话，输入 exit/quit 退出。", flush=True)
+    try:
+        while True:
+            try:
+                q = input("\n你> ").strip()
+            except EOFError:
+                break
+            if not q or q.lower() in ("exit", "quit", "q"):
+                break
+            sid = await _run_single_ask(agent, q, sid, args.domain)
+    finally:
+        await llm_client.close()
+        vector_store.close()
+        sqlite_store.close()
+
+
 def main() -> None:
     ensure_utf8_stdout()
     parser = argparse.ArgumentParser(description="AlphaLens CLI")
@@ -257,6 +407,25 @@ def main() -> None:
     p_sea.add_argument("--period", default=None, help="按报告期过滤，如 2026Q3")
     p_sea.add_argument("--top-k", type=int, default=5)
 
+    p_ask = sub.add_parser("ask", help="使用多步 Function Calling Agent 执行问答")
+    p_ask.add_argument("question", help="提问内容")
+    p_ask.add_argument("--session", default=None, help="指定 session_id 延续多轮对话")
+    p_ask.add_argument("--domain", default="finance", choices=["finance", "general"])
+    p_ask.add_argument(
+        "--mode",
+        default="hybrid",
+        choices=["dense", "bm25", "hybrid", "hybrid_rerank"],
+    )
+
+    p_chat = sub.add_parser("chat", help="进入终端多轮对话模式")
+    p_chat.add_argument("--session", default=None, help="可选既有 session_id")
+    p_chat.add_argument("--domain", default="finance", choices=["finance", "general"])
+    p_chat.add_argument(
+        "--mode",
+        default="hybrid",
+        choices=["dense", "bm25", "hybrid", "hybrid_rerank"],
+    )
+
     args = parser.parse_args()
     if args.command == "ingest":
         asyncio.run(_cmd_ingest(args))
@@ -266,6 +435,10 @@ def main() -> None:
         _cmd_stats(args)
     elif args.command == "search":
         _cmd_search(args)
+    elif args.command == "ask":
+        asyncio.run(_cmd_ask(args))
+    elif args.command == "chat":
+        asyncio.run(_cmd_chat(args))
 
 
 if __name__ == "__main__":

@@ -59,6 +59,20 @@ class Settings(BaseSettings):
         default="auto", alias="LOCAL_EMBEDDING_DEVICE"
     )
 
+    # Reranker 与混合检索配置
+    rerank_api_url: str = Field(
+        default="https://api.siliconflow.cn/v1/rerank", alias="RERANK_API_URL"
+    )
+    rerank_model: str = Field(
+        default="BAAI/bge-reranker-v2-m3", alias="RERANK_MODEL"
+    )
+    use_rerank_default: bool = Field(default=False, alias="USE_RERANK_DEFAULT")
+    rrf_k: int = Field(default=60, alias="RRF_K")
+
+    # Agent 与多轮记忆配置
+    agent_max_steps: int = Field(default=6, alias="AGENT_MAX_STEPS")
+    memory_window_turns: int = Field(default=6, alias="MEMORY_WINDOW_TURNS")
+
     # 存储路径配置
     storage_dir: Path = Field(
         default=PROJECT_ROOT / "storage", alias="ALPHALENS_STORAGE_DIR"
