@@ -50,6 +50,7 @@ async def _save_upload_with_limit(
     file: UploadFile, dest_path: Path, max_bytes: int
 ) -> int:
     """流式分块落盘并严格执行体积上限，避免超大上传把整个文件读爆内存。"""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = dest_path.with_suffix(dest_path.suffix + f".{uuid.uuid4().hex[:8]}.part")
     total = 0
     try:
@@ -302,7 +303,9 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="仅支持上传 PDF 文件")
 
         safe_name = _safe_filename(raw_name)
-        dest_path = c.upload_dir / safe_name
+        # 按请求隔离独立子目录，既彻底避免同名文件并发覆盖，又保留原始 file_name 供展示与元数据识别
+        req_dir = c.upload_dir / f"req_{uuid.uuid4().hex[:8]}"
+        dest_path = req_dir / safe_name
         max_bytes = max(1, int(c.settings.max_upload_mb)) * 1024 * 1024
         await _save_upload_with_limit(file, dest_path, max_bytes)
         return await _run_ingest_pipeline(c, dest_path, domain, force, skip_structured)
@@ -326,11 +329,11 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="仅支持上传 PDF 文件")
 
         safe_name = _safe_filename(raw_name)
-        dest_path = c.upload_dir / safe_name
+        job_id = f"job_{uuid.uuid4().hex[:12]}"
+        dest_path = c.upload_dir / job_id / safe_name
         max_bytes = max(1, int(c.settings.max_upload_mb)) * 1024 * 1024
         await _save_upload_with_limit(file, dest_path, max_bytes)
 
-        job_id = f"job_{uuid.uuid4().hex[:12]}"
         c.sqlite_store.create_ingest_job(job_id, safe_name, domain)
 
         async def _bg_worker() -> None:
@@ -351,7 +354,9 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
 
         task = asyncio.create_task(_bg_worker())
         bg_tasks.add(task)
+        c.bg_tasks.add(task)
         task.add_done_callback(bg_tasks.discard)
+        task.add_done_callback(c.bg_tasks.discard)
         return AsyncUploadResponse(
             job_id=job_id,
             file_name=safe_name,

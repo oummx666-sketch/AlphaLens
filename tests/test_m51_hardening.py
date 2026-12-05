@@ -507,3 +507,126 @@ async def test_dual_write_failure_marks_failed_and_async_upload_and_size_limit(t
     finally:
         api_vstore.close()
         api_store.close()
+
+
+@pytest.mark.asyncio
+async def test_stream_intermediate_content_emits_token_reset_and_resets_ttft(tmp_path: Path):
+    """验证模型在 tool_call 轮先吐出过渡语时，会发出 token_reset 且最终 TTFT 仅记正式回答首字。"""
+
+    class _ChattyToolStreamLLM:
+        def __init__(self) -> None:
+            self.step = 0
+
+        async def chat_stream_with_tools(self, messages: List[Dict[str, Any]], **kwargs: Any):
+            self.step += 1
+            if self.step == 1:
+                yield {"type": "content", "delta": "我先帮您查一下"}
+                yield {
+                    "type": "done",
+                    "response": LLMResponse(
+                        content="我先帮您查一下",
+                        tool_calls=[ToolCallRequest("tc_1", "ping_tool", "{}")],
+                        usage=TokenUsage(20, 10, 30),
+                    ),
+                }
+            else:
+                await asyncio.sleep(0.03)
+                yield {"type": "content", "delta": "最终答案：OK"}
+                yield {
+                    "type": "done",
+                    "response": LLMResponse(
+                        content="最终答案：OK",
+                        usage=TokenUsage(30, 10, 40),
+                    ),
+                }
+
+    store = SQLiteStore(tmp_path / "reset.db")
+    reg = ToolRegistry()
+
+    async def _ping(_args: Dict[str, Any]) -> Dict[str, Any]:
+        return {"ok": True}
+
+    reg.register(ToolSpec("ping_tool", "ping", {"type": "object"}, _ping))
+    try:
+        bg: set[asyncio.Task[Any]] = set()
+        engine = AgentEngine(
+            llm_client=_ChattyToolStreamLLM(),  # type: ignore[arg-type]
+            tool_registry=reg,
+            memory=ConversationMemory(store),
+            sqlite_store=store,
+            bg_tasks=bg,
+        )
+        events = []
+        async for ev in engine.run_stream("测试过渡语重置", session_id="s_reset"):
+            events.append(ev)
+        ev_names = [e["event"] for e in events]
+        assert "token_reset" in ev_names
+        # 模拟前端收到 token_reset 后清空草稿缓冲
+        buf = ""
+        for e in events:
+            if e["event"] == "token_reset":
+                buf = ""
+            elif e["event"] == "token":
+                buf += e["delta"]
+        done_ev = next(e for e in events if e["event"] == "done")
+        assert buf == "最终答案：OK"
+        assert done_ev["result"]["answer"] == "最终答案：OK"
+        assert done_ev["result"]["ttft_ms"] >= 20.0
+    finally:
+        store.close()
+
+
+def test_failed_doc_chunks_excluded_from_bm25_and_qdrant_thread_safe(tmp_path: Path):
+    """验证 failed 文档不会进入可检索块/统计，且 QdrantVectorStore 多线程并发读写安全。"""
+    store = SQLiteStore(tmp_path / "fail_filter.db")
+    vstore = QdrantVectorStore(path=":memory:", vector_dim=4)
+    try:
+        store.upsert_document(
+            doc_id="d_fail",
+            source_path="/fail.pdf",
+            file_name="fail.pdf",
+            sha256="hf",
+            domain="general",
+            total_pages=1,
+            chunk_count=1,
+            metadata={},
+            status="failed",
+        )
+        store.insert_chunks(
+            [
+                {
+                    "chunk_id": "d_fail:c0",
+                    "doc_id": "d_fail",
+                    "parent_id": None,
+                    "chunk_type": "child",
+                    "page_num": 1,
+                    "chunk_index": 0,
+                    "text": "不应进入BM25的失败文档分块",
+                    "metadata": {},
+                    "is_searchable": True,
+                }
+            ]
+        )
+        assert store.get_searchable_chunks() == []
+        assert store.get_searchable_chunks_by_doc("d_fail") == []
+        assert len(store.get_searchable_chunks_by_doc("d_fail", only_indexed=False)) == 1
+        assert store.get_stats()["searchable_chunks"] == 0
+        assert store.get_stats()["documents"] == 0
+
+        # Qdrant 多线程并发读写无竞态
+        vstore.upsert_points(
+            [f"c{i}" for i in range(10)],
+            [[0.8, 0.2, 0.1, 0.0] for _ in range(10)],
+            [{"doc_id": "d_ok"} for _ in range(10)],
+        )
+
+        def _search_worker(_i: int) -> int:
+            hits = vstore.search([0.8, 0.2, 0.1, 0.0], top_k=3)
+            return len(hits)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            lens = list(pool.map(_search_worker, range(32)))
+        assert all(n == 3 for n in lens)
+    finally:
+        vstore.close()
+        store.close()

@@ -221,6 +221,10 @@ class IngestionPipeline:
             # 只有 SQLite 与 Qdrant 双方完全落盘且点数校验通过，才正式标记为 indexed
             self.sqlite_store.update_document_status(doc_id, "indexed")
         except Exception:
+            try:
+                self.sqlite_store.delete_document_chunks(doc_id)
+            except Exception:
+                pass
             self.sqlite_store.update_document_status(doc_id, "failed")
             raise
 

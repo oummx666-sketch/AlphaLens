@@ -59,7 +59,16 @@ class HybridRetriever:
         self._embed_cache: OrderedDict[str, List[float]] = OrderedDict()
         self._cache_lock = threading.RLock()
         self._bm25_ready = False
-        self.last_search_meta: Dict[str, Any] = {}
+        self._thread_local = threading.local()
+
+    @property
+    def last_search_meta(self) -> Dict[str, Any]:
+        """每线程独立的最近一次检索元信息，避免高并发场景下跨线程覆盖。"""
+        return getattr(self._thread_local, "last_search_meta", {})
+
+    @last_search_meta.setter
+    def last_search_meta(self, value: Dict[str, Any]) -> None:
+        self._thread_local.last_search_meta = value
 
     def refresh_bm25(self) -> int:
         """从 SQLite 全量加载可检索分块，初始化 BM25 索引。"""
@@ -232,13 +241,13 @@ class HybridRetriever:
             rerank_items = self.reranker.rerank(
                 query, [c.text for c in candidates], top_n=top_k
             )
-            rerank_degraded = bool(getattr(self.reranker, "last_degraded", False))
-            rerank_error = getattr(self.reranker, "last_error", None)
+            rerank_degraded = any(bool(it.degraded) for it in rerank_items)
+            rerank_error = next((it.error for it in rerank_items if it.error), None)
             reranked: List[RetrievedChunk] = []
             for it in rerank_items:
                 item = candidates[it.index]
                 item.rerank_score = it.score
-                item.rerank_degraded = bool(it.degraded or rerank_degraded)
+                item.rerank_degraded = bool(it.degraded)
                 if it.score > 0 and not item.rerank_degraded:
                     item.score = it.score
                 reranked.append(item)

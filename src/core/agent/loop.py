@@ -125,6 +125,7 @@ class AgentEngine:
         system_prompt_addon: str = "",
         max_steps: int = 6,
         enable_query_rewrite: bool = False,
+        bg_tasks: Optional[Set[asyncio.Task[Any]]] = None,
     ) -> None:
         self.llm_client = llm_client
         self.tool_registry = tool_registry
@@ -133,7 +134,9 @@ class AgentEngine:
         self.system_prompt_addon = system_prompt_addon.strip()
         self.max_steps = max(1, max_steps)
         self.enable_query_rewrite = enable_query_rewrite
-        self._bg_tasks: Set[asyncio.Task[Any]] = set()
+        self._bg_tasks: Set[asyncio.Task[Any]] = (
+            bg_tasks if bg_tasks is not None else set()
+        )
 
     def _compose_system_prompt(self, summary: str) -> str:
         parts = [BASE_SYSTEM_PROMPT]
@@ -258,6 +261,16 @@ class AgentEngine:
                             ttft_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                         yield {"event": "token", "delta": final_answer}
                     break
+
+                # 若模型在发起 tool_calls 前先吐出了中间过渡语，通知前端清空草稿并重置 TTFT，
+                # 防止过渡语与最终答案拼接，并确保 TTFT 仅衡量最终正式回答的首字延迟。
+                if step_streamed_tokens:
+                    ttft_ms = None
+                    yield {
+                        "event": "token_reset",
+                        "step": step_idx,
+                        "reason": "intermediate_tool_turn_content",
+                    }
 
                 # 把 assistant 的 tool_calls 意图记录进对话轨迹
                 messages.append(

@@ -265,20 +265,38 @@ class SQLiteStore:
     def get_searchable_chunks(self) -> List[Dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM chunks WHERE is_searchable = 1 ORDER BY doc_id, page_num, chunk_index"
+                """
+                SELECT c.* FROM chunks c
+                INNER JOIN documents d ON c.doc_id = d.doc_id
+                WHERE c.is_searchable = 1 AND d.status = 'indexed'
+                ORDER BY c.doc_id, c.page_num, c.chunk_index
+                """
             ).fetchall()
             return [self._row_to_chunk(r) for r in rows]
 
-    def get_searchable_chunks_by_doc(self, doc_id: str) -> List[Dict[str, Any]]:
+    def get_searchable_chunks_by_doc(
+        self, doc_id: str, *, only_indexed: bool = True
+    ) -> List[Dict[str, Any]]:
         with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT * FROM chunks
-                WHERE doc_id = ? AND is_searchable = 1
-                ORDER BY page_num, chunk_index
-                """,
-                (doc_id,),
-            ).fetchall()
+            if only_indexed:
+                rows = self._conn.execute(
+                    """
+                    SELECT c.* FROM chunks c
+                    INNER JOIN documents d ON c.doc_id = d.doc_id
+                    WHERE c.doc_id = ? AND c.is_searchable = 1 AND d.status = 'indexed'
+                    ORDER BY c.page_num, c.chunk_index
+                    """,
+                    (doc_id,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM chunks
+                    WHERE doc_id = ? AND is_searchable = 1
+                    ORDER BY page_num, chunk_index
+                    """,
+                    (doc_id,),
+                ).fetchall()
             return [self._row_to_chunk(r) for r in rows]
 
     def get_chunk_by_id(self, chunk_id: str) -> Optional[Dict[str, Any]]:
@@ -312,13 +330,26 @@ class SQLiteStore:
 
     def get_stats(self) -> Dict[str, Any]:
         with self._lock:
-            doc_count = self._conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+            doc_count = self._conn.execute(
+                "SELECT COUNT(*) FROM documents WHERE status = 'indexed'"
+            ).fetchone()[0]
             rows = self._conn.execute(
-                "SELECT chunk_type, COUNT(*) AS cnt FROM chunks GROUP BY chunk_type"
+                """
+                SELECT c.chunk_type, COUNT(*) AS cnt
+                FROM chunks c
+                INNER JOIN documents d ON c.doc_id = d.doc_id
+                WHERE d.status = 'indexed'
+                GROUP BY c.chunk_type
+                """
             ).fetchall()
             by_type = {r["chunk_type"]: r["cnt"] for r in rows}
             searchable_count = self._conn.execute(
-                "SELECT COUNT(*) FROM chunks WHERE is_searchable = 1"
+                """
+                SELECT COUNT(*)
+                FROM chunks c
+                INNER JOIN documents d ON c.doc_id = d.doc_id
+                WHERE c.is_searchable = 1 AND d.status = 'indexed'
+                """
             ).fetchone()[0]
             return {
                 "documents": doc_count,

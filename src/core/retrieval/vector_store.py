@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""基于 Qdrant 的本地持久化/内存向量库封装。"""
+"""基于 Qdrant 的线程安全本地持久化/内存向量库封装。"""
 from __future__ import annotations
 
+import threading
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,7 +50,7 @@ def build_qdrant_filter(filters: Optional[Dict[str, Any]]) -> Optional[Filter]:
 
 
 class QdrantVectorStore:
-    """支持本地路径持久化或 ':memory:' 单元测试的 Qdrant 封装。"""
+    """支持本地路径持久化或 ':memory:' 单元测试的线程安全 Qdrant 封装。"""
 
     def __init__(
         self,
@@ -59,6 +60,7 @@ class QdrantVectorStore:
     ) -> None:
         self.collection_name = collection_name
         self.vector_dim = vector_dim
+        self._lock = threading.RLock()
         if path is None or str(path) == ":memory:":
             self._client = QdrantClient(location=":memory:")
         else:
@@ -67,13 +69,14 @@ class QdrantVectorStore:
         self._ensure_collection()
 
     def _ensure_collection(self) -> None:
-        if not self._client.collection_exists(self.collection_name):
-            self._client.create_collection(
-                collection_name=self.collection_name,
-                vectors_config=VectorParams(
-                    size=self.vector_dim, distance=Distance.COSINE
-                ),
-            )
+        with self._lock:
+            if not self._client.collection_exists(self.collection_name):
+                self._client.create_collection(
+                    collection_name=self.collection_name,
+                    vectors_config=VectorParams(
+                        size=self.vector_dim, distance=Distance.COSINE
+                    ),
+                )
 
     def upsert_points(
         self,
@@ -99,22 +102,24 @@ class QdrantVectorStore:
                 )
             )
 
-        for start in range(0, len(points), batch_size):
-            self._client.upsert(
-                collection_name=self.collection_name,
-                points=points[start : start + batch_size],
-            )
+        with self._lock:
+            for start in range(0, len(points), batch_size):
+                self._client.upsert(
+                    collection_name=self.collection_name,
+                    points=points[start : start + batch_size],
+                )
         return len(points)
 
     def delete_by_doc_id(self, doc_id: str) -> None:
-        self._client.delete(
-            collection_name=self.collection_name,
-            points_selector=FilterSelector(
-                filter=Filter(
-                    must=[FieldCondition(key="doc_id", match=MatchValue(value=doc_id))]
-                )
-            ),
-        )
+        with self._lock:
+            self._client.delete(
+                collection_name=self.collection_name,
+                points_selector=FilterSelector(
+                    filter=Filter(
+                        must=[FieldCondition(key="doc_id", match=MatchValue(value=doc_id))]
+                    )
+                ),
+            )
 
     def search(
         self,
@@ -123,13 +128,14 @@ class QdrantVectorStore:
         filters: Optional[Dict[str, Any]] = None,
     ) -> List[VectorHit]:
         q_filter = build_qdrant_filter(filters)
-        resp = self._client.query_points(
-            collection_name=self.collection_name,
-            query=list(query_vector),
-            query_filter=q_filter,
-            limit=top_k,
-            with_payload=True,
-        )
+        with self._lock:
+            resp = self._client.query_points(
+                collection_name=self.collection_name,
+                query=list(query_vector),
+                query_filter=q_filter,
+                limit=top_k,
+                with_payload=True,
+            )
         hits: List[VectorHit] = []
         for pt in resp.points:
             payload = dict(pt.payload or {})
@@ -138,20 +144,23 @@ class QdrantVectorStore:
         return hits
 
     def count(self) -> int:
-        info = self._client.get_collection(self.collection_name)
-        return int(info.points_count or 0)
+        with self._lock:
+            info = self._client.get_collection(self.collection_name)
+            return int(info.points_count or 0)
 
     def count_by_doc_id(self, doc_id: str) -> int:
-        resp = self._client.count(
-            collection_name=self.collection_name,
-            count_filter=Filter(
-                must=[FieldCondition(key="doc_id", match=MatchValue(value=doc_id))]
-            ),
-            exact=True,
-        )
-        return int(resp.count or 0)
+        with self._lock:
+            resp = self._client.count(
+                collection_name=self.collection_name,
+                count_filter=Filter(
+                    must=[FieldCondition(key="doc_id", match=MatchValue(value=doc_id))]
+                ),
+                exact=True,
+            )
+            return int(resp.count or 0)
 
     def close(self) -> None:
-        if self._client is not None:
-            self._client.close()
-            self._client = None  # type: ignore[assignment]
+        with self._lock:
+            if self._client is not None:
+                self._client.close()
+                self._client = None  # type: ignore[assignment]

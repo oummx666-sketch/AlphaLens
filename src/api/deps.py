@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Any, Dict, Optional, Set
 
 from src.core.agent import (
     AgentEngine,
@@ -95,8 +95,9 @@ class AppContainer:
             sqlite_store=self.sqlite_store,
             window_turns=self.settings.memory_window_turns,
         )
-        # 上传入库写锁，防止并发写入 Qdrant/SQLite 本地文件发生竞争
+        # 上传入库写锁与进程级后台任务集合（统一在 close 时优雅取消）
         self.ingest_lock = asyncio.Lock()
+        self.bg_tasks: Set[asyncio.Task[Any]] = set()
 
     def get_plugin(self, domain: str) -> DomainPlugin:
         key = (domain or "").strip().lower()
@@ -126,6 +127,7 @@ class AppContainer:
             system_prompt_addon=plugin.get_system_prompt_addon(),
             max_steps=self.settings.agent_max_steps,
             enable_query_rewrite=self.settings.enable_query_rewrite,
+            bg_tasks=self.bg_tasks,
         )
 
     def build_pipeline(self, domain: str = "finance") -> IngestionPipeline:
@@ -139,6 +141,12 @@ class AppContainer:
         )
 
     async def close(self) -> None:
+        pending = list(self.bg_tasks)
+        for t in pending:
+            t.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+            self.bg_tasks.clear()
         if hasattr(self.llm_client, "close"):
             await self.llm_client.close()
         self.vector_store.close()

@@ -284,12 +284,16 @@ async function sendQuestion(question) {
           arguments: payload.result_preview,
         });
         card.traceSummary.textContent = `Agent 工具轨迹（已执行 ${stepCount} 次调用）`;
+      } else if (evName === "token_reset") {
+        answerBuf = "";
+        card.answerEl.innerHTML = "";
       } else if (evName === "token") {
         answerBuf += payload.delta || "";
         card.answerEl.innerHTML = renderMarkdown(answerBuf);
       } else if (evName === "done") {
         const res = payload.result || {};
-        if (!answerBuf && res.answer) {
+        if (res.answer && answerBuf !== res.answer) {
+          answerBuf = res.answer;
           card.answerEl.innerHTML = renderMarkdown(res.answer);
         }
         card.traceSummary.textContent = `Agent 执行完成 · ${(res.tool_steps || []).length} 次工具调用`;

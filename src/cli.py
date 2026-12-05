@@ -493,7 +493,7 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
         mismatches = []
         for d in docs:
             doc_id = d["doc_id"]
-            sql_chunks = sqlite_store.get_searchable_chunks_by_doc(doc_id)
+            sql_chunks = sqlite_store.get_searchable_chunks_by_doc(doc_id, only_indexed=False)
             q_cnt = vector_store.count_by_doc_id(doc_id)
             if len(sql_chunks) != q_cnt or d["status"] != "indexed":
                 mismatches.append((d, sql_chunks, q_cnt))
