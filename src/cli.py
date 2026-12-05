@@ -426,6 +426,10 @@ def main() -> None:
         choices=["dense", "bm25", "hybrid", "hybrid_rerank"],
     )
 
+    p_srv = sub.add_parser("serve", help="启动 FastAPI 异步后端与 Web 前端")
+    p_srv.add_argument("--host", default="127.0.0.1")
+    p_srv.add_argument("--port", type=int, default=8000)
+
     args = parser.parse_args()
     if args.command == "ingest":
         asyncio.run(_cmd_ingest(args))
@@ -439,6 +443,10 @@ def main() -> None:
         asyncio.run(_cmd_ask(args))
     elif args.command == "chat":
         asyncio.run(_cmd_chat(args))
+    elif args.command == "serve":
+        import uvicorn
+
+        uvicorn.run("src.api.server:app", host=args.host, port=args.port, reload=False)
 
 
 if __name__ == "__main__":

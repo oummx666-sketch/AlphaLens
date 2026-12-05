@@ -1,0 +1,141 @@
+# -*- coding: utf-8 -*-
+"""FastAPI 全局运行时依赖容器（统一管理 SQLite/Qdrant/Embedder/Retriever/Agent 生命周期）。"""
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Dict, Optional
+
+from src.core.agent import (
+    AgentEngine,
+    ConversationMemory,
+    ToolRegistry,
+    build_core_tools,
+)
+from src.core.config import PROJECT_ROOT, Settings, get_settings
+from src.core.embeddings import BaseEmbedder, create_embedder
+from src.core.ingestion import IngestionPipeline
+from src.core.llm import LLMClient
+from src.core.retrieval import (
+    APIReranker,
+    BM25Index,
+    HybridRetriever,
+    QdrantVectorStore,
+)
+from src.core.storage import SQLiteStore
+from src.domains.base import DomainPlugin, GeneralPlugin
+from src.domains.finance import FinancePlugin
+from src.domains.finance.extractor import ensure_finance_schema
+
+
+class AppContainer:
+    """进程级单例资源容器，支持测试环境注入自定义 Mock/内存实例。"""
+
+    def __init__(
+        self,
+        *,
+        settings: Optional[Settings] = None,
+        sqlite_store: Optional[SQLiteStore] = None,
+        vector_store: Optional[QdrantVectorStore] = None,
+        embedder: Optional[BaseEmbedder] = None,
+        llm_client: Optional[LLMClient] = None,
+        upload_dir: Optional[Path] = None,
+    ) -> None:
+        self.settings = settings or get_settings()
+        self.settings.ensure_dirs()
+
+        self.sqlite_store = sqlite_store or SQLiteStore(self.settings.sqlite_path)
+        ensure_finance_schema(self.sqlite_store)
+
+        self.vector_store = vector_store or QdrantVectorStore(
+            path=self.settings.qdrant_path,
+            collection_name=self.settings.qdrant_collection,
+            vector_dim=self.settings.embedding_dim,
+        )
+        self.embedder = embedder or create_embedder(self.settings)
+        self.llm_client = llm_client or LLMClient(
+            api_key=self.settings.deepseek_api_key,
+            base_url=self.settings.llm_base_url,
+            model=self.settings.llm_model,
+            timeout=self.settings.llm_timeout_seconds,
+            max_retries=self.settings.llm_max_retries,
+        )
+        self.upload_dir = upload_dir or (PROJECT_ROOT / "data" / "uploads")
+        self.upload_dir.mkdir(parents=True, exist_ok=True)
+
+        self.plugins: Dict[str, DomainPlugin] = {
+            "finance": FinancePlugin(),
+            "general": GeneralPlugin(),
+        }
+
+        dict_paths = []
+        for p in self.plugins.values():
+            dict_paths.extend(p.get_user_dict_paths())
+
+        self.bm25_index = BM25Index(user_dict_paths=dict_paths)
+        self.reranker = (
+            APIReranker(
+                api_key=self.settings.siliconflow_api_key,
+                api_url=self.settings.rerank_api_url,
+                model=self.settings.rerank_model,
+            )
+            if self.settings.siliconflow_api_key
+            else None
+        )
+        self.retriever = HybridRetriever(
+            sqlite_store=self.sqlite_store,
+            vector_store=self.vector_store,
+            embedder=self.embedder,
+            bm25_index=self.bm25_index,
+            reranker=self.reranker,
+            rrf_k=self.settings.rrf_k,
+        )
+        self.retriever.refresh_bm25()
+
+        self.memory = ConversationMemory(
+            sqlite_store=self.sqlite_store,
+            window_turns=self.settings.memory_window_turns,
+        )
+        # 上传入库写锁，防止并发写入 Qdrant/SQLite 本地文件发生竞争
+        self.ingest_lock = asyncio.Lock()
+
+    def get_plugin(self, domain: str) -> DomainPlugin:
+        if domain not in self.plugins:
+            raise ValueError(f"不支持的领域插件: {domain}")
+        return self.plugins[domain]
+
+    def build_agent(self, domain: str = "finance", mode: str = "hybrid") -> AgentEngine:
+        plugin = self.get_plugin(domain)
+        registry = ToolRegistry()
+        registry.register_many(
+            build_core_tools(
+                sqlite_store=self.sqlite_store,
+                hybrid_retriever=self.retriever,
+                default_mode=mode,  # type: ignore[arg-type]
+            )
+        )
+        registry.register_many(plugin.get_tools(self.sqlite_store, self.retriever))
+        return AgentEngine(
+            llm_client=self.llm_client,
+            tool_registry=registry,
+            memory=self.memory,
+            sqlite_store=self.sqlite_store,
+            system_prompt_addon=plugin.get_system_prompt_addon(),
+            max_steps=self.settings.agent_max_steps,
+        )
+
+    def build_pipeline(self, domain: str = "finance") -> IngestionPipeline:
+        plugin = self.get_plugin(domain)
+        return IngestionPipeline(
+            sqlite_store=self.sqlite_store,
+            vector_store=self.vector_store,
+            embedder=self.embedder,
+            plugin=plugin,
+            llm_client=self.llm_client if self.settings.deepseek_api_key else None,
+        )
+
+    async def close(self) -> None:
+        if hasattr(self.llm_client, "close"):
+            await self.llm_client.close()
+        self.vector_store.close()
+        self.sqlite_store.close()

@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AlphaLens · 多期财报混合检索与投研 Agent 平台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 左侧导航与会话栏 -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">AL</div>
+        <div>
+          <div class="brand-title">AlphaLens</div>
+          <div class="brand-sub">RAG &amp; Multi-Step Agent</div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="主导航">
+        <button class="nav-btn active" data-tab="chat">💬 多步投研问答</button>
+        <button class="nav-btn" data-tab="board">📊 多期财务看板</button>
+        <button class="nav-btn" data-tab="docs">📂 文档库与入库</button>
+        <button class="nav-btn" data-tab="traces">📡 Trace 可观测性</button>
+      </nav>
+
+      <div class="sidebar-section">
+        <div class="section-header">
+          <span>会话历史</span>
+          <button id="newSessionBtn" class="ghost-btn" title="开启新会话">+ 新对话</button>
+        </div>
+        <div id="sessionList" class="session-list"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="status-dot-row">
+          <span class="status-dot" id="healthDot"></span>
+          <span id="healthText">连接服务中...</span>
+        </div>
+        <div class="meta-line" id="runtimeInfo">LLM: - | Embed: -</div>
+      </div>
+    </aside>
+
+    <!-- 右侧主内容区 -->
+    <main class="main-area">
+      <!-- 1. 多步投研问答视图 -->
+      <section id="tab-chat" class="tab-panel active">
+        <header class="topbar">
+          <div>
+            <h1>多步投研问答</h1>
+            <p class="subtitle">原生 Function Calling 规划循环 · SQL 三道闸门 · AST 安全计算器 · RRF + Parent 回溯</p>
+          </div>
+          <div class="controls-inline">
+            <label class="select-wrap">
+              <span>插件</span>
+              <select id="domainSelect">
+                <option value="finance" selected>金融财报 (finance)</option>
+                <option value="general">通用文档 (general)</option>
+              </select>
+            </label>
+            <label class="select-wrap">
+              <span>检索模式</span>
+              <select id="modeSelect">
+                <option value="hybrid" selected>Hybrid (RRF)</option>
+                <option value="dense">Dense (Qdrant)</option>
+                <option value="bm25">Sparse (BM25)</option>
+                <option value="hybrid_rerank">Hybrid + Rerank</option>
+              </select>
+            </label>
+          </div>
+        </header>
+
+        <div id="chatMessages" class="chat-messages">
+          <div class="welcome-card">
+            <h2>向 AlphaLens 提问复杂跨期或跨工具财报问题</h2>
+            <p>系统会自动规划调用只读 SQLite、混合检索引擎与 AST 数学计算器，实时展示每一步推理轨迹与原文页码溯源。</p>
+            <div class="example-grid">
+              <button class="example-chip" data-q="2026Q3归母净利润为亏损的是哪家公司？它的营收和归母净利润分别是多少？请用计算器算出它的净利率，并检索贵州茅台2025年报提到的主要风险。">
+                亏损公司排查 + 净利率计算 + 茅台年报风险
+              </button>
+              <button class="example-chip" data-q="对比库内所有公司2026Q3的营业收入和归母净利润排名，并计算净利率最高的是哪家？">
+                2026Q3 全库营收/净利排行与净利率冠军
+              </button>
+              <button class="example-chip" data-q="贵州茅台2025年报和2026三季报的营业收入与归母净利润分别是多少？">
+                茅台多期财报（2025A vs 2026Q3）纵向对比
+              </button>
+              <button class="example-chip" data-q="查看当前知识库已经入库了哪些公司的哪些报告期？">
+                动态感知当前已入库报告范围
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <form id="chatForm" class="chat-input-bar">
+          <textarea
+            id="chatInput"
+            rows="2"
+            placeholder="输入问题（Enter 发送，Shift+Enter 换行）。支持连续多轮追问，例如：那它 2025 年全年营收呢？"
+          ></textarea>
+          <button id="sendBtn" type="submit" class="primary-btn">发送查询</button>
+        </form>
+      </section>
+
+      <!-- 2. 多期财务对比看板 -->
+      <section id="tab-board" class="tab-panel">
+        <header class="topbar">
+          <div>
+            <h1>多期财务对比看板</h1>
+            <p class="subtitle">只读 financial_metrics 表 · 严格 NULL 隔离不填 0 · 净利率现场计算</p>
+          </div>
+          <div class="controls-inline">
+            <label class="select-wrap">
+              <span>报告期</span>
+              <select id="periodFilter"></select>
+            </label>
+            <label class="select-wrap">
+              <span>排行指标</span>
+              <select id="metricSelect">
+                <option value="revenue_yi">营业收入（亿元）</option>
+                <option value="net_profit_yi">归母净利润（亿元）</option>
+                <option value="net_margin_pct">净利率（%，现场算）</option>
+                <option value="deducted_profit_yi">扣非净利润（亿元）</option>
+                <option value="cashflow_yi">经营现金流（亿元）</option>
+                <option value="total_assets_yi">总资产（亿元）</option>
+                <option value="roe">报告期 ROE（%）</option>
+                <option value="eps">基本每股收益（元）</option>
+              </select>
+            </label>
+            <button id="refreshBoardBtn" class="ghost-btn">刷新</button>
+          </div>
+        </header>
+
+        <div class="panel-scroll">
+          <div class="card">
+            <div class="card-header">
+              <h3 id="chartTitle">指标横向排行</h3>
+              <span id="chartNote" class="badge-muted"></span>
+            </div>
+            <div id="barChartContainer" class="bar-chart"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>全量多期财务明细表</h3>
+              <span class="badge-muted">空值显示 —，绝不填 0 污染统计</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="metricsTable">
+                <thead>
+                  <tr>
+                    <th>代码</th>
+                    <th>公司</th>
+                    <th>报告期</th>
+                    <th class="num">营收(亿)</th>
+                    <th class="num">归母净利(亿)</th>
+                    <th class="num">净利率(%)</th>
+                    <th class="num">扣非(亿)</th>
+                    <th class="num">现金流(亿)</th>
+                    <th class="num">总资产(亿)</th>
+                    <th class="num">ROE(%)</th>
+                    <th class="num">EPS</th>
+                    <th>抽取方式</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. 文档库与拖拽上传入库 -->
+      <section id="tab-docs" class="tab-panel">
+        <header class="topbar">
+          <div>
+            <h1>文档知识库与动态增量入库</h1>
+            <p class="subtitle">拖拽上传任意新 PDF 自动执行表格保真解析、Parent-Child 切块、Qdrant+BM25 写入与 SHA-256 幂等去重</p>
+          </div>
+          <button id="refreshDocsBtn" class="ghost-btn">刷新列表</button>
+        </header>
+
+        <div class="panel-scroll">
+          <div class="card">
+            <div class="upload-controls">
+              <label class="select-wrap">
+                <span>入库插件</span>
+                <select id="uploadDomain">
+                  <option value="finance" selected>金融财报 (自动抽多期指标)</option>
+                  <option value="general">通用文档 (纯 RAG 知识库)</option>
+                </select>
+              </label>
+              <label class="checkbox-wrap">
+                <input type="checkbox" id="uploadForce" />
+                <span>忽略哈希强制重入库</span>
+              </label>
+            </div>
+            <div id="dropZone" class="drop-zone">
+              <input type="file" id="fileInput" accept=".pdf" hidden />
+              <div class="drop-title">拖拽 PDF 文件到此处，或 <span class="link-like">点击选择文件</span></div>
+              <div class="drop-sub">同一文件重复上传将通过 SHA-256 哈希毫秒级跳过，0 API 消耗</div>
+            </div>
+            <div id="uploadResult" class="upload-result hidden"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>已入库文档清单</h3>
+              <span id="docSummaryBadge" class="badge-muted"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="docsTable">
+                <thead>
+                  <tr>
+                    <th>文档标签 / 文件名</th>
+                    <th>领域</th>
+                    <th>股票代码</th>
+                    <th>报告期</th>
+                    <th class="num">页数</th>
+                    <th class="num">分块数</th>
+                    <th>SHA-256</th>
+                    <th>更新时间</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Trace 可观测性监控 -->
+      <section id="tab-traces" class="tab-panel">
+        <header class="topbar">
+          <div>
+            <h1>可观测性与成本监控（Trace）</h1>
+            <p class="subtitle">每次 Agent 请求自动记录 Query 改写、工具调用轨迹、延迟分布与 Token 估算成本</p>
+          </div>
+          <button id="refreshTracesBtn" class="ghost-btn">刷新监控</button>
+        </header>
+
+        <div class="panel-scroll">
+          <div class="kpi-grid" id="traceKpiGrid">
+            <div class="kpi-card">
+              <div class="kpi-label">总请求数 / 成功率</div>
+              <div class="kpi-value" id="kpiRequests">-</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">平均耗时 / P95 耗时</div>
+              <div class="kpi-value" id="kpiLatency">-</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">累计 Token 消耗</div>
+              <div class="kpi-value" id="kpiTokens">-</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">估算 API 成本</div>
+              <div class="kpi-value" id="kpiCost">-</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>最近全链路 Trace 日志</h3>
+              <span id="traceCountBadge" class="badge-muted"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="tracesTable">
+                <thead>
+                  <tr>
+                    <th>Trace ID</th>
+                    <th>提问与改写</th>
+                    <th>工具调用链</th>
+                    <th class="num">总耗时</th>
+                    <th class="num">Tokens</th>
+                    <th>状态</th>
+                    <th>时间</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
