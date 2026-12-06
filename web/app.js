@@ -17,12 +17,19 @@ function escHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-/* 轻量安全 Markdown 渲染（支持标题、表格、加粗、行内代码与列表） */
+/* 轻量安全 Markdown 渲染（支持 1~3 级标题、围栏代码块、表格、加粗、行内代码、无序/有序列表） */
 function renderMarkdown(md) {
   const lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
   let html = "";
-  let inList = false;
+  let listType = null; // null | "ul" | "ol"
   let i = 0;
+
+  const closeList = () => {
+    if (listType) {
+      html += `</${listType}>`;
+      listType = null;
+    }
+  };
 
   const inlineFmt = (s) =>
     escHtml(s)
@@ -31,16 +38,28 @@ function renderMarkdown(md) {
 
   while (i < lines.length) {
     const line = lines[i];
+
+    // 识别围栏代码块 ```lang ... ```
+    if (line.trim().startsWith("```")) {
+      closeList();
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length && lines[i].trim().startsWith("```")) i++;
+      html += `<pre><code>${escHtml(codeLines.join("\n"))}</code></pre>`;
+      continue;
+    }
+
     // 识别 Markdown 表格
     if (
       line.trim().startsWith("|") &&
       i + 1 < lines.length &&
       /^\|[\s:\-|]+\|$/.test(lines[i + 1].trim())
     ) {
-      if (inList) {
-        html += "</ul>";
-        inList = false;
-      }
+      closeList();
       const parseRow = (r) =>
         r
           .trim()
@@ -61,31 +80,34 @@ function renderMarkdown(md) {
     }
 
     if (/^###\s+/.test(line)) {
-      if (inList) { html += "</ul>"; inList = false; }
+      closeList();
       html += `<h3>${inlineFmt(line.replace(/^###\s+/, ""))}</h3>`;
     } else if (/^##\s+/.test(line)) {
-      if (inList) { html += "</ul>"; inList = false; }
+      closeList();
       html += `<h2>${inlineFmt(line.replace(/^##\s+/, ""))}</h2>`;
+    } else if (/^#\s+/.test(line)) {
+      closeList();
+      html += `<h1>${inlineFmt(line.replace(/^#\s+/, ""))}</h1>`;
     } else if (/^[-*]\s+/.test(line.trim())) {
-      if (!inList) { html += "<ul>"; inList = true; }
+      if (listType !== "ul") { closeList(); html += "<ul>"; listType = "ul"; }
       html += `<li>${inlineFmt(line.trim().replace(/^[-*]\s+/, ""))}</li>`;
     } else if (/^\d+\.\s+/.test(line.trim())) {
-      if (!inList) { html += "<ul>"; inList = true; }
-      html += `<li>${inlineFmt(line.trim())}</li>`;
+      if (listType !== "ol") { closeList(); html += "<ol>"; listType = "ol"; }
+      html += `<li>${inlineFmt(line.trim().replace(/^\d+\.\s+/, ""))}</li>`;
     } else if (line.trim() === "") {
-      if (inList) { html += "</ul>"; inList = false; }
+      closeList();
     } else if (line.trim().startsWith(">")) {
-      if (inList) { html += "</ul>"; inList = false; }
+      closeList();
       html += `<p style="color:#94a3b8;border-left:3px solid #38bdf8;padding-left:10px;">${inlineFmt(
         line.trim().replace(/^>\s?/, "")
       )}</p>`;
     } else {
-      if (inList) { html += "</ul>"; inList = false; }
+      closeList();
       html += `<p>${inlineFmt(line)}</p>`;
     }
     i++;
   }
-  if (inList) html += "</ul>";
+  closeList();
   return html;
 }
 
@@ -96,6 +118,31 @@ function switchTab(tabName) {
   if (tabName === "board") loadBoard();
   if (tabName === "docs") loadDocuments();
   if (tabName === "traces") loadTraces();
+}
+
+async function loadPlugins() {
+  try {
+    const res = await fetch("/api/plugins");
+    if (!res.ok) return;
+    const data = await res.json();
+    const plugins = data.plugins || [];
+    if (!plugins.length) return;
+    for (const selId of ["#domainSelect", "#uploadDomain"]) {
+      const sel = $(selId);
+      if (!sel) continue;
+      const prevVal = sel.value;
+      sel.innerHTML = "";
+      for (const p of plugins) {
+        const label = p.description ? `${p.name} — ${p.description.slice(0, 22)}` : p.name;
+        sel.add(new Option(label, p.name));
+      }
+      if (plugins.some((p) => p.name === prevVal)) {
+        sel.value = prevVal;
+      }
+    }
+  } catch (e) {
+    console.warn("loadPlugins error", e);
+  }
 }
 
 /* ---------- 健康检查与会话列表 ---------- */
@@ -206,6 +253,9 @@ function appendStepRow(container, step) {
     : `<span class="pill pill-green">OK</span>`;
   const argsText = typeof step.arguments === "string" ? step.arguments : JSON.stringify(step.arguments || {});
   const ms = step.latency_ms != null ? `${Math.round(step.latency_ms)}ms` : "...";
+  if (step.result_preview) {
+    div.title = `返回预览：${step.result_preview}`;
+  }
   div.innerHTML = `<span class="pill pill-blue">Step ${step.step}</span> ${okPill} <strong>${escHtml(step.tool_name)}</strong> <span style="color:#94a3b8;">(${ms})</span> <span>${escHtml(argsText.slice(0, 180))}</span>`;
   container.appendChild(div);
 }
@@ -232,6 +282,7 @@ async function sendQuestion(question) {
   const card = createAssistantCard();
   let answerBuf = "";
   let stepCount = 0;
+  const pendingToolArgs = new Map();
 
   try {
     const resp = await fetch("/api/chat/stream", {
@@ -266,22 +317,28 @@ async function sendQuestion(question) {
       } else if (evName === "tool_start") {
         card.traceBox.classList.remove("hidden");
         stepCount++;
+        const toolKey = `${payload.step}_${payload.tool_name}`;
+        pendingToolArgs.set(toolKey, payload.arguments || {});
         const pending = document.createElement("div");
         pending.className = "step-item";
-        pending.dataset.pendingTool = `${payload.step}_${payload.tool_name}`;
+        pending.dataset.pendingTool = toolKey;
         pending.innerHTML = `<span class="pill pill-blue">Step ${payload.step}</span> <span class="pill pill-amber">RUN</span> <strong>${escHtml(payload.tool_name)}</strong> <span>${escHtml(JSON.stringify(payload.arguments || {}).slice(0, 180))}</span>`;
         card.traceSteps.appendChild(pending);
       } else if (evName === "tool_end") {
+        const toolKey = `${payload.step}_${payload.tool_name}`;
         const pending = card.traceSteps.querySelector(
-          `[data-pending-tool="${payload.step}_${payload.tool_name}"]`
+          `[data-pending-tool="${toolKey}"]`
         );
         if (pending) pending.remove();
+        const savedArgs = pendingToolArgs.get(toolKey) || {};
+        pendingToolArgs.delete(toolKey);
         appendStepRow(card.traceSteps, {
           step: payload.step,
           tool_name: payload.tool_name,
           ok: payload.ok,
           latency_ms: payload.latency_ms,
-          arguments: payload.result_preview,
+          arguments: savedArgs,
+          result_preview: payload.result_preview,
         });
         card.traceSummary.textContent = `Agent 工具轨迹（已执行 ${stepCount} 次调用）`;
       } else if (evName === "token_reset") {
@@ -302,11 +359,17 @@ async function sendQuestion(question) {
         }
         renderSources(card.sourcesEl, res.sources || []);
         const u = res.usage || {};
+        const g = res.grounding || {};
         const ttftText = res.ttft_ms ? `<span>首字 TTFT: ${Math.round(res.ttft_ms)}ms</span>` : "";
+        const groundText =
+          g.total_numbers > 0
+            ? `<span>数字核验: ${g.grounded_numbers}/${g.total_numbers} (无依据 ${(Number(g.unsupported_rate || 0) * 100).toFixed(1)}%)</span>`
+            : "";
         card.metaEl.innerHTML = `
           <span>Trace: ${escHtml(res.trace_id)}</span>
           ${ttftText}
           <span>总耗时: ${Math.round(res.latency_ms || 0)}ms</span>
+          ${groundText}
           <span>Tokens: ${u.total_tokens || 0} (in ${u.prompt_tokens || 0} / out ${u.completion_tokens || 0})</span>
         `;
       } else if (evName === "error") {
@@ -490,7 +553,7 @@ async function handleFileUpload(file) {
   if (!file) return;
   const out = $("#uploadResult");
   out.classList.remove("hidden");
-  out.textContent = `正在解析与增量入库：${file.name}（若为大年报可能需要数十秒）...`;
+  out.textContent = `正在提交异步入库任务：${file.name}...`;
 
   const fd = new FormData();
   fd.append("file", file);
@@ -498,18 +561,42 @@ async function handleFileUpload(file) {
   fd.append("force", $("#uploadForce").checked ? "true" : "false");
 
   try {
-    const res = await fetch("/api/documents/upload", { method: "POST", body: fd });
-    const data = await res.json();
+    const res = await fetch("/api/documents/upload_async", { method: "POST", body: fd });
+    const job = await res.json();
     if (!res.ok) {
-      out.textContent = `入库失败：${data.detail || res.status}`;
+      out.textContent = `提交失败：${job.detail || res.status}`;
       return;
     }
-    out.textContent =
-      `状态: ${data.status.toUpperCase()} | 文件: ${data.file_name}\n` +
-      `页数: ${data.total_pages} | 总块: ${data.total_chunks} | 可检索块: ${data.searchable_chunks} | 耗时: ${Math.round(data.elapsed_ms)}ms\n` +
-      `元数据: ${JSON.stringify(data.metadata)}`;
-    loadDocuments();
-    loadHealth();
+    const jobId = job.job_id;
+    out.textContent = `任务已入队 (${jobId}) · 文件: ${job.file_name} · 正在后台解析入库（期间可正常对话）...`;
+
+    // 轮询后台入库任务状态，避免长连接阻塞浏览器或服务端
+    const maxPolls = 360;
+    for (let p = 0; p < maxPolls; p++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const jr = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+      if (!jr.ok) {
+        out.textContent = `查询任务进度失败：HTTP ${jr.status}`;
+        return;
+      }
+      const st = await jr.json();
+      if (st.status === "done") {
+        const data = st.result || {};
+        out.textContent =
+          `状态: ${String(data.status || "done").toUpperCase()} | 任务: ${jobId} | 文件: ${data.file_name || file.name}\n` +
+          `页数: ${data.total_pages ?? 0} | 总块: ${data.total_chunks ?? 0} | 可检索块: ${data.searchable_chunks ?? 0} | 耗时: ${Math.round(data.elapsed_ms || 0)}ms\n` +
+          `元数据: ${JSON.stringify(data.metadata || {})}`;
+        loadDocuments();
+        loadHealth();
+        return;
+      }
+      if (st.status === "failed") {
+        out.textContent = `后台入库失败 (${jobId})：${st.error_message || "未知错误"}`;
+        return;
+      }
+      out.textContent = `后台处理中 (${jobId}) · 状态: ${st.status} · 已等待 ${p + 1}s...`;
+    }
+    out.textContent = `任务 ${jobId} 仍在后台运行，请稍后刷新文档清单查看结果。`;
   } catch (err) {
     out.textContent = `上传异常：${err.message}`;
   }
@@ -522,7 +609,9 @@ async function loadTraces() {
   const tr = await trRes.json();
 
   $("#kpiRequests").textContent = `${st.traces_total} 次 / ${st.traces_success_rate}%`;
+  $("#kpiTtft").textContent = `${Math.round(st.avg_ttft_ms || 0)}ms / ${Math.round(st.p95_ttft_ms || 0)}ms`;
   $("#kpiLatency").textContent = `${Math.round(st.avg_latency_ms)}ms / ${Math.round(st.p95_latency_ms)}ms`;
+  $("#kpiGrounding").textContent = `${(Number(st.avg_unsupported_number_rate || 0) * 100).toFixed(2)}%`;
   $("#kpiTokens").textContent = Number(st.total_tokens || 0).toLocaleString();
   $("#kpiCost").textContent = `¥ ${Number(st.est_cost_cny || 0).toFixed(4)}`;
   $("#traceCountBadge").textContent = `展示最近 ${tr.total} 条`;
@@ -540,12 +629,20 @@ async function loadTraces() {
         t.rewritten_query && t.rewritten_query !== t.question
           ? `<div style="font-size:11px;color:#fbbf24;margin-top:2px;">改写：${escHtml(t.rewritten_query)}</div>`
           : "";
+      const ttftCell = t.ttft_ms > 0 ? `${Math.round(t.ttft_ms)}ms` : "—";
+      const g = t.grounding || {};
+      const groundCell =
+        g.total_numbers > 0
+          ? `${(Number(g.unsupported_rate || 0) * 100).toFixed(1)}% (${g.grounded_numbers}/${g.total_numbers})`
+          : "—";
       return `
         <tr>
           <td style="font-family:var(--font-mono);font-size:11.5px;">${escHtml(t.trace_id)}</td>
-          <td style="white-space:normal;max-width:340px;">${escHtml(t.question)}${rw}</td>
-          <td style="white-space:normal;max-width:320px;">${pills || '<span style="color:#64748b;">直出</span>'}</td>
+          <td style="white-space:normal;max-width:300px;">${escHtml(t.question)}${rw}</td>
+          <td style="white-space:normal;max-width:280px;">${pills || '<span style="color:#64748b;">直出</span>'}</td>
+          <td class="num">${ttftCell}</td>
           <td class="num">${Math.round(t.total_latency_ms)}ms</td>
+          <td class="num">${groundCell}</td>
           <td class="num">${t.total_tokens}</td>
           <td><span class="pill ${t.status === "ok" ? "pill-green" : "pill-red"}">${escHtml(t.status)}</span></td>
           <td style="font-size:11.5px;color:#94a3b8;">${escHtml((t.created_at || "").replace("T", " "))}</td>
@@ -618,6 +715,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  loadPlugins();
   loadHealth();
   loadSessions();
 });

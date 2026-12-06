@@ -362,11 +362,16 @@ class SQLiteStore:
                 "total_chunks": sum(by_type.values()),
             }
 
-    def list_documents(self) -> List[Dict[str, Any]]:
+    def list_documents(self, *, only_indexed: bool = False) -> List[Dict[str, Any]]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM documents ORDER BY updated_at DESC"
-            ).fetchall()
+            if only_indexed:
+                rows = self._conn.execute(
+                    "SELECT * FROM documents WHERE status = 'indexed' ORDER BY updated_at DESC"
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM documents ORDER BY updated_at DESC"
+                ).fetchall()
             return [self._row_to_doc(r) for r in rows]
 
     # ---------- 异步入库任务状态追踪 ----------

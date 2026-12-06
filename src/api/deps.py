@@ -107,14 +107,21 @@ class AppContainer:
             )
         return self.plugins[key]
 
-    def build_agent(self, domain: str = "finance", mode: str = "hybrid") -> AgentEngine:
+    def build_agent(
+        self, domain: str = "finance", mode: Optional[str] = None
+    ) -> AgentEngine:
         plugin = self.get_plugin(domain)
+        effective_mode = (
+            mode
+            if mode is not None
+            else ("hybrid_rerank" if self.settings.use_rerank_default else "hybrid")
+        )
         registry = ToolRegistry()
         registry.register_many(
             build_core_tools(
                 sqlite_store=self.sqlite_store,
                 hybrid_retriever=self.retriever,
-                default_mode=mode,  # type: ignore[arg-type]
+                default_mode=effective_mode,  # type: ignore[arg-type]
                 plugin=plugin,
             )
         )

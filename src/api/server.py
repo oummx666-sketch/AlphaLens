@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shutil
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -223,17 +224,21 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         agent = c.build_agent(domain=req.domain, mode=req.mode)
 
         async def _event_generator() -> AsyncIterator[str]:
+            emitted_error = False
             try:
                 async for ev in agent.run_stream(
                     req.question, session_id=req.session_id, domain=req.domain
                 ):
                     etype = str(ev.get("event", "message"))
+                    if etype == "error":
+                        emitted_error = True
                     yield _format_sse(etype, ev)
             except Exception as exc:
-                yield _format_sse(
-                    "error",
-                    {"event": "error", "message": f"{type(exc).__name__}: {exc}"},
-                )
+                if not emitted_error:
+                    yield _format_sse(
+                        "error",
+                        {"event": "error", "message": f"{type(exc).__name__}: {exc}"},
+                    )
 
         return StreamingResponse(
             _event_generator(),
@@ -262,9 +267,11 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
 
     # ---------- 3. 文档知识库与非阻塞增量入库（支持同步等待与后台任务两种模式） ----------
     @app.get("/api/documents")
-    async def list_documents() -> Dict[str, Any]:
+    async def list_documents(
+        include_failed: bool = Query(default=False, description="是否包含失败或入库中文档")
+    ) -> Dict[str, Any]:
         c = _ctx()
-        docs = c.sqlite_store.list_documents()
+        docs = c.sqlite_store.list_documents(only_indexed=not include_failed)
         return {"total": len(docs), "documents": docs}
 
     async def _run_ingest_pipeline(
@@ -276,12 +283,25 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     ) -> UploadResponse:
         async with c.ingest_lock:
             pipeline = c.build_pipeline(domain=domain)
-            res = await pipeline.ingest_pdf(
-                dest_path, force=force, skip_structured=skip_structured
-            )
+            try:
+                res = await pipeline.ingest_pdf(
+                    dest_path, force=force, skip_structured=skip_structured
+                )
+            except Exception:
+                # 若更新已有文档时中途失败，立即同步内存 BM25 清除残余旧分块，并清理本次临时上传目录
+                try:
+                    await asyncio.to_thread(c.retriever.refresh_bm25)
+                except Exception:
+                    pass
+                shutil.rmtree(dest_path.parent, ignore_errors=True)
+                raise
+
             if res.status in ("indexed", "updated"):
                 # 增量更新该文档的 BM25 分块并在线程池执行，不阻塞事件循环
                 await asyncio.to_thread(c.retriever.upsert_bm25_for_doc, res.doc_id)
+            elif res.status == "skipped":
+                # 幂等去重跳过时立即回收本次临时上传目录，防止 data/uploads/req_* 无限膨胀
+                shutil.rmtree(dest_path.parent, ignore_errors=True)
 
         return UploadResponse(
             doc_id=res.doc_id,

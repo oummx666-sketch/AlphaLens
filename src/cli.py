@@ -261,9 +261,14 @@ async def _cmd_refresh_metrics(args: argparse.Namespace) -> None:
         sqlite_store.close()
 
 
-def _build_agent_runtime(domain: str, mode: str = "hybrid"):
+def _build_agent_runtime(domain: str, mode: Optional[str] = None):
     settings = get_settings()
     settings.ensure_dirs()
+    effective_mode = (
+        mode
+        if mode is not None
+        else ("hybrid_rerank" if settings.use_rerank_default else "hybrid")
+    )
     plugin = _build_plugin(domain)
     sqlite_store = SQLiteStore(settings.sqlite_path)
     vector_store = QdrantVectorStore(
@@ -304,7 +309,7 @@ def _build_agent_runtime(domain: str, mode: str = "hybrid"):
         build_core_tools(
             sqlite_store=sqlite_store,
             hybrid_retriever=retriever,
-            default_mode=mode,  # type: ignore[arg-type]
+            default_mode=effective_mode,  # type: ignore[arg-type]
             plugin=plugin,
         )
     )
@@ -522,12 +527,17 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
     embedder = None
     try:
         docs = sqlite_store.list_documents()
+        indexed_doc_ids = {d["doc_id"] for d in docs if d["status"] == "indexed"}
+        known_doc_ids = {d["doc_id"] for d in docs}
         st = sqlite_store.get_stats()
         q_total = vector_store.count()
+        q_doc_ids = vector_store.list_doc_ids()
+        orphan_doc_ids = sorted(q_doc_ids - known_doc_ids)
+
         print("===== AlphaLens 数据一致性对账 (SQLite vs Qdrant) =====", flush=True)
         print(
-            f"文档总数={len(docs)} | SQLite 可检索块={st['searchable_chunks']} | "
-            f"Qdrant 点数={q_total} | 差值={st['searchable_chunks'] - q_total}",
+            f"文档总数={len(docs)} (已索引={len(indexed_doc_ids)}) | SQLite 可检索块={st['searchable_chunks']} | "
+            f"Qdrant 点数={q_total} | 差值={st['searchable_chunks'] - q_total} | Qdrant孤儿文档={len(orphan_doc_ids)}",
             flush=True,
         )
 
@@ -544,43 +554,62 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
                     flush=True,
                 )
 
-        if not mismatches:
+        for oid in orphan_doc_ids:
+            ocnt = vector_store.count_by_doc_id(oid)
+            print(
+                f"  [孤儿向量] doc_id={oid} 不存在于 SQLite documents，Qdrant 残留 {ocnt} 个点",
+                flush=True,
+            )
+
+        if not mismatches and not orphan_doc_ids and st["searchable_chunks"] == q_total:
             print("[OK] 所有文档的 SQLite 可检索块与 Qdrant 向量点完全一致。", flush=True)
             return
 
         if not args.fix:
             print(
-                f"[提示] 发现 {len(mismatches)} 份不一致文档，可追加 `--fix` 自动修复向量索引。",
+                f"[提示] 发现 {len(mismatches)} 份异常文档、{len(orphan_doc_ids)} 个 Qdrant 孤儿文档，可追加 `--fix` 自动修复。",
                 flush=True,
             )
             return
 
-        embedder = create_embedder(settings)
+        for oid in orphan_doc_ids:
+            vector_store.delete_by_doc_id(oid)
+            print(f"  [已清理孤儿向量] doc_id={oid}", flush=True)
+
+        embedder = create_embedder(settings) if any(len(sc) > 0 for _, sc, _ in mismatches) else None
         for d, sql_chunks, _ in mismatches:
             doc_id = d["doc_id"]
+            if not sql_chunks:
+                # 严禁将 0 分块的 failed/indexing 空文档洗白为 indexed，仅清理其可能残留的 Qdrant 向量
+                vector_store.delete_by_doc_id(doc_id)
+                print(
+                    f"  [跳过空文档] {d['file_name']} (status={d['status']}, SQLite=0 块)，已清理残留向量，请重新执行 ingest",
+                    flush=True,
+                )
+                continue
             print(
                 f"  [修复中] {d['file_name']} ({len(sql_chunks)} 个可检索块)...",
                 flush=True,
             )
             vector_store.delete_by_doc_id(doc_id)
-            if sql_chunks:
-                vectors = embedder.embed_texts([c["text"] for c in sql_chunks])
-                payloads = []
-                for c in sql_chunks:
-                    pl = dict(c.get("metadata", {}))
-                    pl.update(
-                        {
-                            "doc_id": c["doc_id"],
-                            "parent_id": c.get("parent_id"),
-                            "chunk_type": c["chunk_type"],
-                            "page_num": c["page_num"],
-                            "file_name": d["file_name"],
-                        }
-                    )
-                    payloads.append(pl)
-                vector_store.upsert_points(
-                    [c["chunk_id"] for c in sql_chunks], vectors, payloads
+            assert embedder is not None
+            vectors = embedder.embed_texts([c["text"] for c in sql_chunks])
+            payloads = []
+            for c in sql_chunks:
+                pl = dict(c.get("metadata", {}))
+                pl.update(
+                    {
+                        "doc_id": c["doc_id"],
+                        "parent_id": c.get("parent_id"),
+                        "chunk_type": c["chunk_type"],
+                        "page_num": c["page_num"],
+                        "file_name": d["file_name"],
+                    }
                 )
+                payloads.append(pl)
+            vector_store.upsert_points(
+                [c["chunk_id"] for c in sql_chunks], vectors, payloads
+            )
             new_q = vector_store.count_by_doc_id(doc_id)
             if new_q == len(sql_chunks):
                 sqlite_store.update_document_status(doc_id, "indexed")
@@ -679,7 +708,7 @@ def main() -> None:
     p_ask.add_argument("--domain", default="finance", choices=plugin_choices)
     p_ask.add_argument(
         "--mode",
-        default="hybrid",
+        default=None,
         choices=["dense", "bm25", "hybrid", "hybrid_rerank"],
     )
 
@@ -688,7 +717,7 @@ def main() -> None:
     p_chat.add_argument("--domain", default="finance", choices=plugin_choices)
     p_chat.add_argument(
         "--mode",
-        default="hybrid",
+        default=None,
         choices=["dense", "bm25", "hybrid", "hybrid_rerank"],
     )
 

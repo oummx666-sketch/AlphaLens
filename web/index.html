@@ -49,7 +49,7 @@
         <header class="topbar">
           <div>
             <h1>多步投研问答</h1>
-            <p class="subtitle">原生 Function Calling 规划循环 · SQL 三道闸门 · AST 安全计算器 · RRF + Parent 回溯</p>
+            <p class="subtitle">真流式原生 Function Calling · SQL 四重安全防线 · AST 安全计算器 · RRF + Parent 回溯</p>
           </div>
           <div class="controls-inline">
             <label class="select-wrap">
@@ -246,8 +246,16 @@
               <div class="kpi-value" id="kpiRequests">-</div>
             </div>
             <div class="kpi-card">
-              <div class="kpi-label">平均耗时 / P95 耗时</div>
+              <div class="kpi-label">首字 TTFT (Avg / P95)</div>
+              <div class="kpi-value" id="kpiTtft">-</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">总耗时 (Avg / P95)</div>
               <div class="kpi-value" id="kpiLatency">-</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">平均无依据数字率</div>
+              <div class="kpi-value" id="kpiGrounding">-</div>
             </div>
             <div class="kpi-card">
               <div class="kpi-label">累计 Token 消耗</div>
@@ -271,7 +279,9 @@
                     <th>Trace ID</th>
                     <th>提问与改写</th>
                     <th>工具调用链</th>
+                    <th class="num">TTFT</th>
                     <th class="num">总耗时</th>
+                    <th class="num">无依据率</th>
                     <th class="num">Tokens</th>
                     <th>状态</th>
                     <th>时间</th>

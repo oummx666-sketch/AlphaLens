@@ -217,7 +217,7 @@ def build_core_tools(
         return res
 
     async def _handle_list_documents(args: Dict[str, Any]) -> Dict[str, Any]:
-        docs = sqlite_store.list_documents()
+        docs = sqlite_store.list_documents(only_indexed=True)
         limit = max(1, min(int(args.get("limit", 100)), 200))
         items = [
             {

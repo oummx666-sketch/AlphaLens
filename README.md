@@ -144,7 +144,7 @@ AlphaLens/
 ├── src/
 │   ├── cli.py                       # 统一 CLI：ingest / refresh-metrics / doctor / fetch / stats / search / ask / chat / serve / eval / eval-extraction
 │   ├── core/                        # 【领域无关通用底座（静态单测锁死零金融耦合）】
-│   │   ├── domain.py                # DomainPlugin 插件抽象契约
+│   │   ├── domain.py                # DomainPlugin 插件抽象契约与内置 GeneralPlugin
 │   │   ├── config.py                # pydantic-settings 配置中心
 │   │   ├── llm/client.py            # AsyncOpenAI 封装（chat / chat_stream_with_tools / structured_output）
 │   │   ├── embeddings/              # BaseEmbedder 抽象 + APIEmbedder(并发+退避重试) + LocalBGEEmbedder(可选本地推理)
@@ -153,8 +153,7 @@ AlphaLens/
 │   │   ├── retrieval/               # QdrantVectorStore(RLock) + BM25Index(增量+快照) + APIReranker + HybridRetriever
 │   │   └── agent/                   # ToolRegistry + ConversationMemory + AgentEngine(真流式TTFT) + Grounding核验器
 │   ├── domains/
-│   │   ├── registry.py              # 插件注册表与动态装配中心
-│   │   ├── general/                 # 通用文档示例插件
+│   │   ├── registry.py              # 插件注册表与动态装配中心（装配 finance 与 core.domain.GeneralPlugin）
 │   │   └── finance/                 # 金融领域插件（词典 / 动态元数据 / 溯源勾稽抽取 / 巨潮抓取 / 安全SQL与AST计算器）
 │   ├── api/                         # FastAPI 异步 SSE 后端、后台入库队列与 AppContainer 生命周期管理
 │   └── eval/                        # 冷/热检索消融、实体-数值绑定、安全对抗、独立金标抽取评测与成本账本
@@ -162,7 +161,7 @@ AlphaLens/
 ├── web/                             # 原生轻量单页前端（HTML + CSS + ES6 POST-SSE）
 ├── eval_data/                       # 独立抽取金标、V2 无泄题检索消融集（60题）与端到端盲测集（42题）
 ├── eval_reports/                    # M5.2 抽取金标对比报告与 M5.3 完整评测/成本账本报告
-├── tests/                           # 43 项 pytest 单元测试、架构红线测试与 API 集成测试
+├── tests/                           # 48 项 pytest 单元测试、架构红线测试与 API 集成测试
 ├── Dockerfile & docker-compose.yml  # 一键容器化部署
 └── pyproject.toml / requirements.txt
 ```
@@ -206,7 +205,7 @@ python -m src.cli serve --host 127.0.0.1 --port 8000
 python -m src.cli ask "2026Q3营业收入排名前三的是哪几家公司？"
 python -m src.cli chat --domain finance
 
-# 运行全量单元测试与架构解耦红线测试（43 项）
+# 运行全量单元测试与架构解耦红线测试（48 项）
 pytest tests/ -v
 
 # 评测题库防泄题门禁审计

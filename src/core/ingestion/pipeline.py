@@ -114,9 +114,10 @@ class IngestionPipeline:
                     metadata=existing_by_hash["metadata"],
                 )
 
-        is_update = existing_by_source is not None
-        if is_update:
-            doc_id = existing_by_source["doc_id"]
+        existing_target = existing_by_source or existing_by_hash
+        is_update = existing_target is not None
+        if existing_target is not None:
+            doc_id = existing_target["doc_id"]
 
         # 1. 在后台线程调用子进程隔离 PDF 解析，绝不阻塞 FastAPI 事件循环
         table_rules = self.plugin.get_table_rules()
@@ -223,6 +224,10 @@ class IngestionPipeline:
         except Exception:
             try:
                 self.sqlite_store.delete_document_chunks(doc_id)
+            except Exception:
+                pass
+            try:
+                await asyncio.to_thread(self.vector_store.delete_by_doc_id, doc_id)
             except Exception:
                 pass
             self.sqlite_store.update_document_status(doc_id, "failed")

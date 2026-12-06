@@ -181,7 +181,8 @@ class AgentEngine:
         total_usage = TokenUsage()
         tool_steps: List[ToolStep] = []
         sources_map: Dict[str, Dict[str, Any]] = {}
-        evidence_texts: List[str] = [question.strip()]
+        # 仅采集本轮真实工具返回的权威证据，绝不将用户提问或历史对话塞入证据池以防编造自证
+        evidence_texts: List[str] = []
         ttft_ms: Optional[float] = None
 
         yield {"event": "trace_start", "trace_id": trace_id, "session_id": sid}
@@ -206,12 +207,9 @@ class AgentEngine:
             messages: List[Dict[str, Any]] = [
                 {"role": "system", "content": self._compose_system_prompt(mem_ctx.summary)}
             ]
-            if mem_ctx.summary.strip():
-                evidence_texts.append(mem_ctx.summary.strip())
             for m in mem_ctx.recent_messages:
                 if m["role"] in ("user", "assistant"):
                     messages.append({"role": m["role"], "content": str(m["content"])})
-                    evidence_texts.append(str(m["content"]))
 
             user_content = question.strip()
             if rewritten_query != user_content:

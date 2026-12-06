@@ -411,6 +411,9 @@ def _passes_gate(field: str, value: Optional[float]) -> bool:
 
 
 _CORPUS_NUM_RE = re.compile(r"\(\s*\d[\d,]*(?:\.\d+)?\s*\)|(?<![A-Za-z0-9_])-?\d[\d,]*(?:\.\d+)?")
+_CORPUS_NEG_PREFIX_RE = re.compile(
+    r"(?:净亏损|淨虧損|亏损|虧損|亏|虧|净流出|淨流出|流出|减少|減少|下降|下滑|下跌|缩减|縮減|降幅|跌幅)\s*(?:约|約|达|達|为|為)?\s*$"
+)
 
 
 def _extract_corpus_numbers(corpus_text: str) -> List[Tuple[str, float]]:
@@ -424,6 +427,11 @@ def _extract_corpus_numbers(corpus_text: str) -> List[Tuple[str, float]]:
         raw = m.group(0).strip()
         val = _parse_numeric(raw)
         if val is not None:
+            if val > 0:
+                prefix = norm[max(0, m.start() - 10) : m.start()]
+                if _CORPUS_NEG_PREFIX_RE.search(prefix):
+                    out.append((raw, -val))
+                    continue
             out.append((raw, val))
     return out
 
@@ -453,9 +461,11 @@ def verify_metric_in_corpus(
         if scale == 1.0:
             tol = max(0.02, abs(target) * rel_tol)
         for raw, cval in corpus_nums:
+            if target > 0 and cval < 0:
+                continue
+            if target < 0 and cval > 0:
+                continue
             if abs(cval - target) <= tol:
-                return raw
-            if target < 0 and abs(abs(cval) - abs(target)) <= tol:
                 return raw
     return None
 

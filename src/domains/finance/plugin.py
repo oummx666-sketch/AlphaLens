@@ -53,7 +53,7 @@ def _extract_finance_query_filters(
     for code, short_name in KNOWN_SHORT_NAMES.items():
         name_to_code[short_name] = code
     try:
-        for doc in sqlite_store.list_documents():
+        for doc in sqlite_store.list_documents(only_indexed=True):
             meta = doc.get("metadata") or {}
             sc = str(meta.get("stock_code") or "").strip()
             cn = str(meta.get("company_name") or "").strip()
@@ -130,9 +130,12 @@ class FinancePlugin(DomainPlugin):
         sqlite_store: SQLiteStore,
         hybrid_retriever: Optional[HybridRetriever] = None,
     ) -> List[ToolSpec]:
+        from src.core.config import get_settings
+
         ensure_finance_schema(sqlite_store)
+        timeout_sec = float(get_settings().sql_query_timeout_seconds)
         return [
-            build_sql_tool(sqlite_store),
+            build_sql_tool(sqlite_store, timeout_seconds=timeout_sec),
             build_calculator_tool(),
         ]
 

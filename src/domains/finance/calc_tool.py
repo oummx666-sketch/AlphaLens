@@ -72,6 +72,12 @@ def _eval_node(node: ast.AST) -> float:
             vals = [_eval_node(a) for a in node.args]
             return float(sum(vals))
         args = [_eval_node(a) for a in node.args]
+        if node.func.id == "pow":
+            if len(args) != 2:
+                raise ValueError("pow() 仅支持两个参数 (base, exp)")
+            if abs(args[1]) > MAX_EXPONENT:
+                raise ValueError(f"幂指数超出安全限制 (|{args[1]}| > {MAX_EXPONENT})")
+            return float(operator.pow(args[0], args[1]))
         if node.func.id == "round" and len(args) == 2:
             return float(round(args[0], int(args[1])))
         return float(func(*args))

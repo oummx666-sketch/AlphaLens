@@ -440,9 +440,25 @@ def extract_pdf_pages(
                         pass
                     break
     finally:
+        was_killed = False
         if proc.is_alive():
             proc.terminate()
             proc.join(timeout=5)
+            if proc.is_alive():
+                was_killed = True
+                proc.kill()
+                proc.join(timeout=3)
+        try:
+            q.close()
+            if was_killed:
+                q.cancel_join_thread()
+            else:
+                q.join_thread()
+        except Exception:
+            try:
+                q.cancel_join_thread()
+            except Exception:
+                pass
 
     # 子进程异常退出（如 PyMuPDF 原生段错误）或超时：降级为安全纯文本全量抽取
     return _extract_text_only_pages(path)

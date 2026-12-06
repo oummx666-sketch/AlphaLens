@@ -316,6 +316,7 @@ select {
 .pill-amber { background: rgba(251, 191, 36, 0.16); color: var(--amber); }
 
 .answer-body { font-size: 14px; line-height: 1.7; color: #f1f5f9; }
+.answer-body h1 { margin: 14px 0 8px; font-size: 17px; color: #f8fafc; }
 .answer-body h2, .answer-body h3 { margin: 12px 0 6px; font-size: 15px; color: #f8fafc; }
 .answer-body p { margin: 6px 0; }
 .answer-body ul, .answer-body ol { margin: 6px 0 6px 20px; }
@@ -325,6 +326,21 @@ select {
   border-radius: 4px;
   font-family: var(--font-mono);
   font-size: 12.5px;
+}
+.answer-body pre {
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  overflow-x: auto;
+}
+.answer-body pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
 }
 .answer-body table {
   border-collapse: collapse;
@@ -495,7 +511,7 @@ select {
 .hidden { display: none; }
 
 /* KPI */
-.kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
 .kpi-card {
   background: var(--bg-card);
   border: 1px solid var(--border);

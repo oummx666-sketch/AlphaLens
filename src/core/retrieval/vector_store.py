@@ -159,6 +159,29 @@ class QdrantVectorStore:
             )
             return int(resp.count or 0)
 
+    def list_doc_ids(self, page_size: int = 256) -> set[str]:
+        """扫描 Qdrant 中所有点携带的 doc_id 集合，用于 doctor 反向排查孤儿向量。"""
+        doc_ids: set[str] = set()
+        with self._lock:
+            offset = None
+            while True:
+                points, next_offset = self._client.scroll(
+                    collection_name=self.collection_name,
+                    limit=page_size,
+                    offset=offset,
+                    with_payload=["doc_id"],
+                    with_vectors=False,
+                )
+                for pt in points:
+                    payload = pt.payload or {}
+                    did = payload.get("doc_id")
+                    if did:
+                        doc_ids.add(str(did))
+                if next_offset is None or not points:
+                    break
+                offset = next_offset
+        return doc_ids
+
     def close(self) -> None:
         with self._lock:
             if self._client is not None:
