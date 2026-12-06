@@ -21,9 +21,10 @@ BASE_SYSTEM_PROMPT = """你是 AlphaLens 智能分析助手。请通过调用可
 通用原则：
 1. 严禁编造数据或凭记忆回答具体文档数字；必须基于工具返回结果作答。
 2. 面对多步骤或复合问题时，合理规划工具调用顺序；互不依赖的查询可以在同一轮并行发起多个工具调用。
-3. 如果某工具返回报错，仔细阅读错误信息并在下一轮修正参数后重试，不要直接放弃。
-4. 回答中每一个关键结论都需注明来源文档与页码（或工具/计算依据）。
-5. 如果检索与数据库均找不到相关依据，直接说明资料中未披露，绝不臆测。"""
+3. 当 `rag_search` 返回的某页表格或长段落在片段边界被截断、或需核对某页完整逐行数值时，主动调用 `read_page` 按 `doc_id` 与页码精读该页全文。
+4. 如果某工具返回报错，仔细阅读错误信息并在下一轮修正参数后重试，不要直接放弃。
+5. 回答中每一个关键结论都需注明来源文档与页码（或工具/计算依据）。
+6. 如果检索与数据库均找不到相关依据，直接说明资料中未披露，绝不臆测。"""
 
 
 @dataclass
@@ -72,8 +73,8 @@ def _merge_usage(acc: TokenUsage, delta: TokenUsage) -> None:
     acc.total_tokens += delta.total_tokens
 
 
-def _build_tool_message_payload(raw_result: Dict[str, Any], max_chars: int = 7500) -> str:
-    """剔除内部 _sources 字段并以结构化方式裁剪体积，确保喂回模型的永远是 100% 合法 JSON。"""
+def _build_tool_message_payload(raw_result: Dict[str, Any], max_chars: int = 16000) -> str:
+    """剔除内部 _sources 字段并以阶梯方式结构化裁剪体积，兼顾大表格完整性与 100% 合法 JSON。"""
     clean: Dict[str, Any] = {
         k: v for k, v in raw_result.items() if not k.startswith("_")
     }
@@ -81,23 +82,37 @@ def _build_tool_message_payload(raw_result: Dict[str, Any], max_chars: int = 750
     if len(text) <= max_chars:
         return text
 
-    # 第 1 级裁剪：按比例缩减列表元素中的长文本字段（如 snippets[].text）
+    # 第 1 级阶梯裁剪：优先保留大表格与完整父块（1500 -> 1000 -> 600），不再一刀砍腰斩大表
     shrunk = json.loads(text)
-    for list_key in ("snippets", "rows", "documents", "items"):
+    list_keys = ("snippets", "pages", "rows", "documents", "items")
+    for char_cap in (1500, 1000, 600):
+        changed = False
+        for list_key in list_keys:
+            val = shrunk.get(list_key)
+            if not isinstance(val, list) or not val:
+                continue
+            for item in val:
+                if (
+                    isinstance(item, dict)
+                    and isinstance(item.get("text"), str)
+                    and len(item["text"]) > char_cap
+                ):
+                    item["text"] = item["text"][:char_cap] + "…"
+                    changed = True
+        if changed:
+            shrunk["_truncated"] = True
+            text = json.dumps(shrunk, ensure_ascii=False)
+            if len(text) <= max_chars:
+                return text
+
+    # 第 2 级裁剪：逐步减少列表尾部条数，保留高优先级前排项
+    for list_key in list_keys:
         val = shrunk.get(list_key)
         if not isinstance(val, list) or not val:
             continue
-        for item in val:
-            if isinstance(item, dict) and isinstance(item.get("text"), str) and len(item["text"]) > 600:
-                item["text"] = item["text"][:600] + "…"
-        shrunk["_truncated"] = True
-        text = json.dumps(shrunk, ensure_ascii=False)
-        if len(text) <= max_chars:
-            return text
-
-        # 第 2 级裁剪：逐步减少列表尾部的条数，保留高优先级前排项
         while len(val) > 1 and len(text) > max_chars:
             val.pop()
+            shrunk["_truncated"] = True
             shrunk["_truncated_list"] = list_key
             shrunk["_kept_items"] = len(val)
             text = json.dumps(shrunk, ensure_ascii=False)

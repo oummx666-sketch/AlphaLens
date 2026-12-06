@@ -328,6 +328,42 @@ class SQLiteStore:
                 ).fetchall()
             return [self._row_to_chunk(r) for r in rows]
 
+    def get_page_chunks(
+        self, doc_id: str, start_page: int, end_page: int
+    ) -> List[Dict[str, Any]]:
+        """按页码区间回查某文档的完整正文父块与表格块（若某页无 parent 则自动回退 child，防重复防漏）。"""
+        s_page = max(1, int(start_page))
+        e_page = max(s_page, int(end_page))
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT c.* FROM chunks c
+                INNER JOIN documents d ON c.doc_id = d.doc_id
+                WHERE c.doc_id = ? AND d.status = 'indexed'
+                  AND c.page_num >= ? AND c.page_num <= ?
+                ORDER BY c.page_num ASC, c.chunk_index ASC
+                """,
+                (doc_id, s_page, e_page),
+            ).fetchall()
+            all_chunks = [self._row_to_chunk(r) for r in rows]
+
+        by_page: Dict[int, List[Dict[str, Any]]] = {}
+        for ch in all_chunks:
+            by_page.setdefault(int(ch["page_num"]), []).append(ch)
+
+        selected: List[Dict[str, Any]] = []
+        for pnum in sorted(by_page.keys()):
+            page_list = by_page[pnum]
+            has_parent = any(c["chunk_type"] == "parent" for c in page_list)
+            for c in page_list:
+                if c["chunk_type"] == "table":
+                    selected.append(c)
+                elif has_parent and c["chunk_type"] == "parent":
+                    selected.append(c)
+                elif not has_parent and c["chunk_type"] == "child":
+                    selected.append(c)
+        return selected
+
     def get_chunk_by_id(self, chunk_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             row = self._conn.execute(

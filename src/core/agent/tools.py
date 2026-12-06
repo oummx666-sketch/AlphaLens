@@ -195,11 +195,12 @@ def build_core_tools(
             snippets.append(
                 {
                     "rank": idx,
+                    "doc_id": h.doc_id,
                     "source": label,
                     "page": h.page_num,
                     "chunk_type": h.chunk_type,
                     "score": round(h.score, 4),
-                    "text": h.text[:2200],
+                    "text": h.text[:2600],
                 }
             )
             sources.append(
@@ -264,12 +265,81 @@ def build_core_tools(
             out["domain"] = domain_scope
         return out
 
+    async def _handle_read_page(args: Dict[str, Any]) -> Dict[str, Any]:
+        doc_id = str(args.get("doc_id") or "").strip()
+        if not doc_id:
+            return {"ok": False, "error": "doc_id 参数不能为空（可从 rag_search 或 list_documents 获取）"}
+        try:
+            start_page = max(1, int(args.get("start_page", 1)))
+            raw_end = args.get("end_page")
+            end_page = max(start_page, int(raw_end)) if raw_end is not None else start_page
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "start_page 与 end_page 必须为正整数"}
+        # 单次最多连续精读 3 页，避免单轮撑爆上下文
+        if end_page - start_page > 2:
+            end_page = start_page + 2
+
+        doc = sqlite_store.get_document_by_id(doc_id)
+        if not doc or doc.get("status") != "indexed":
+            return {"ok": False, "error": f"未找到已索引文档: {doc_id}"}
+        if domain_scope and doc.get("domain") != domain_scope:
+            return {
+                "ok": False,
+                "error": f"越权拦截：文档 {doc_id} 不属于当前工作区领域（{domain_scope}）",
+            }
+
+        chunks = sqlite_store.get_page_chunks(doc_id, start_page, end_page)
+        if not chunks:
+            return {
+                "ok": False,
+                "error": f"文档 {doc_id} 的第 {start_page}~{end_page} 页无可用文本（总页数={doc.get('total_pages')}）",
+            }
+
+        meta = doc.get("metadata") or {}
+        label = meta.get("doc_label") or doc.get("file_name") or doc_id
+        grouped: Dict[int, List[str]] = {}
+        for ch in chunks:
+            grouped.setdefault(int(ch["page_num"]), []).append(str(ch["text"]))
+
+        pages_out: List[Dict[str, Any]] = []
+        sources_out: List[Dict[str, Any]] = []
+        for pnum in sorted(grouped.keys()):
+            full_text = "\n\n".join(grouped[pnum])
+            pages_out.append(
+                {
+                    "page": pnum,
+                    "text": full_text[:6000],
+                }
+            )
+            sources_out.append(
+                {
+                    "chunk_id": f"{doc_id}:page:{pnum}",
+                    "doc_id": doc_id,
+                    "source": label,
+                    "page": pnum,
+                    "chunk_type": "page",
+                    "score": 1.0,
+                    "preview": full_text.replace("\n", " ")[:240],
+                    "metadata": meta,
+                }
+            )
+
+        return {
+            "ok": True,
+            "doc_id": doc_id,
+            "source": label,
+            "total_pages": doc.get("total_pages"),
+            "page_range": f"{start_page}-{end_page}",
+            "pages": pages_out,
+            "_sources": sources_out,
+        }
+
     return [
         ToolSpec(
             name="rag_search",
             description=(
                 "在已入库文档知识库中执行混合检索（Dense 向量 + BM25 关键词 + RRF 融合 + 父块上下文扩展），"
-                "返回带页码与来源标签的原文及完整表格片段。适用于查询文档正文事实、条款说明、表格细节与附注等。"
+                "返回带 doc_id、页码与来源标签的原文及完整表格片段。适用于定位相关文档与页码。"
             ),
             parameters={
                 "type": "object",
@@ -291,6 +361,32 @@ def build_core_tools(
                 "required": ["query"],
             },
             handler=_handle_rag_search,
+        ),
+        ToolSpec(
+            name="read_page",
+            description=(
+                "按 doc_id 与页码区间精读某篇已入库文档的整页完整正文与全部表格（单次最多连续 3 页）。"
+                "当 rag_search 命中的大表格或长段落在切块边界被截断、或需要逐行核对某页完整实验/条款数据时优先调用。"
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "doc_id": {
+                        "type": "string",
+                        "description": "文档唯一 ID（从 rag_search 或 list_documents 返回结果获取）",
+                    },
+                    "start_page": {
+                        "type": "integer",
+                        "description": "起始页码（从 1 开始）",
+                    },
+                    "end_page": {
+                        "type": "integer",
+                        "description": "可选结束页码（默认等于 start_page，单次最多连续 3 页）",
+                    },
+                },
+                "required": ["doc_id", "start_page"],
+            },
+            handler=_handle_read_page,
         ),
         ToolSpec(
             name="list_documents",

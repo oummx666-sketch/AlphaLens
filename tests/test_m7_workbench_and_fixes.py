@@ -395,3 +395,123 @@ def test_papers_four_fixes_banner_aliases_small_int_and_fetcher_magic(tmp_path: 
         assert Path(res[0].file_path).read_bytes()[:4] == b"%PDF"
     finally:
         client.close()
+
+
+@pytest.mark.asyncio
+async def test_read_page_tool_full_page_isolation_and_tiered_payload_budget(tmp_path: Path):
+    """验证放宽工具回传预算保留完整父块，以及通用 read_page 整页精读与跨领域防串库拦截。"""
+    from src.core.agent import build_core_tools
+    from src.core.agent.loop import _build_tool_message_payload
+
+    # 1. 默认 16000 预算下，5 条 1400 字父块不被一刀砍成 600 字
+    medium_payload = {
+        "ok": True,
+        "snippets": [{"rank": i, "text": "A" * 1400} for i in range(1, 6)],
+    }
+    encoded = _build_tool_message_payload(medium_payload)
+    parsed = json.loads(encoded)
+    assert "_truncated" not in parsed
+    assert len(parsed["snippets"][0]["text"]) == 1400
+
+    # 2. read_page 完整返回整页 parent + table（不重复 child）且严守跨领域隔离
+    store = SQLiteStore(tmp_path / "readpage.db")
+    try:
+        store.upsert_document(
+            doc_id="p_doc",
+            source_path="/p/selfrag.pdf",
+            file_name="selfrag.pdf",
+            sha256="hp",
+            domain="papers",
+            total_pages=15,
+            chunk_count=3,
+            metadata={"domain": "papers", "doc_label": "[2023] Self-RAG"},
+            status="indexed",
+        )
+        store.upsert_document(
+            doc_id="f_doc",
+            source_path="/f/fin.pdf",
+            file_name="fin.pdf",
+            sha256="hf",
+            domain="finance",
+            total_pages=10,
+            chunk_count=1,
+            metadata={"domain": "finance", "doc_label": "财报文档"},
+            status="indexed",
+        )
+        store.insert_chunks(
+            [
+                {
+                    "chunk_id": "p_doc:p8:0",
+                    "doc_id": "p_doc",
+                    "parent_id": None,
+                    "chunk_type": "parent",
+                    "page_num": 8,
+                    "chunk_index": 0,
+                    "text": "Table 2 Top Half: Llama2-FT7B 48.7",
+                    "metadata": {"domain": "papers"},
+                    "is_searchable": False,
+                },
+                {
+                    "chunk_id": "p_doc:c8:0",
+                    "doc_id": "p_doc",
+                    "parent_id": "p_doc:p8:0",
+                    "chunk_type": "child",
+                    "page_num": 8,
+                    "chunk_index": 1,
+                    "text": "DUPLICATE_CHILD_SHOULD_NOT_REPEAT",
+                    "metadata": {"domain": "papers"},
+                    "is_searchable": True,
+                },
+                {
+                    "chunk_id": "p_doc:p8:1",
+                    "doc_id": "p_doc",
+                    "parent_id": None,
+                    "chunk_type": "parent",
+                    "page_num": 8,
+                    "chunk_index": 2,
+                    "text": "Table 2 Bottom Half: Self-RAG 7B 54.9 | Self-RAG 13B 55.8",
+                    "metadata": {"domain": "papers"},
+                    "is_searchable": False,
+                },
+                {
+                    "chunk_id": "f_doc:c1:0",
+                    "doc_id": "f_doc",
+                    "parent_id": None,
+                    "chunk_type": "child",
+                    "page_num": 1,
+                    "chunk_index": 0,
+                    "text": "SECRET_FINANCE_DATA",
+                    "metadata": {"domain": "finance"},
+                    "is_searchable": True,
+                },
+            ]
+        )
+
+        papers_tools = {
+            t.name: t
+            for t in build_core_tools(
+                sqlite_store=store,
+                hybrid_retriever=None,  # type: ignore[arg-type]
+                plugin=PapersPlugin(),
+            )
+        }
+        assert "read_page" in papers_tools
+
+        res_ok = await papers_tools["read_page"].handler(
+            {"doc_id": "p_doc", "start_page": 8}
+        )
+        assert res_ok["ok"] is True
+        page_text = res_ok["pages"][0]["text"]
+        assert "Table 2 Top Half" in page_text
+        assert "Self-RAG 13B 55.8" in page_text
+        assert "DUPLICATE_CHILD_SHOULD_NOT_REPEAT" not in page_text
+
+        # 跨领域越权读取 finance 文档必须被拦截
+        res_deny = await papers_tools["read_page"].handler(
+            {"doc_id": "f_doc", "start_page": 1}
+        )
+        assert res_deny["ok"] is False
+        assert "越权拦截" in res_deny["error"]
+        assert "SECRET_FINANCE_DATA" not in json.dumps(res_deny, ensure_ascii=False)
+    finally:
+        store.close()
