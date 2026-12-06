@@ -6,12 +6,14 @@ from typing import Callable, Dict, List
 
 from src.core.domain import DomainPlugin, GeneralPlugin
 from src.domains.finance import FinancePlugin
+from src.domains.papers import PapersPlugin
 
 PluginFactory = Callable[[], DomainPlugin]
 
 _PLUGIN_FACTORIES: Dict[str, PluginFactory] = {
     "general": GeneralPlugin,
     "finance": FinancePlugin,
+    "papers": PapersPlugin,
 }
 
 

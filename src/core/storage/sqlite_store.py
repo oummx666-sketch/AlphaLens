@@ -66,6 +66,7 @@ class SQLiteStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_documents_sha256 ON documents(sha256);
                 CREATE INDEX IF NOT EXISTS idx_documents_source ON documents(source_path);
+                CREATE INDEX IF NOT EXISTS idx_documents_domain ON documents(domain);
 
                 CREATE TABLE IF NOT EXISTS chunks (
                     chunk_id TEXT PRIMARY KEY,
@@ -362,16 +363,25 @@ class SQLiteStore:
                 "total_chunks": sum(by_type.values()),
             }
 
-    def list_documents(self, *, only_indexed: bool = False) -> List[Dict[str, Any]]:
+    def list_documents(
+        self,
+        *,
+        only_indexed: bool = False,
+        domain: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         with self._lock:
+            clauses: List[str] = []
+            params: List[Any] = []
             if only_indexed:
-                rows = self._conn.execute(
-                    "SELECT * FROM documents WHERE status = 'indexed' ORDER BY updated_at DESC"
-                ).fetchall()
-            else:
-                rows = self._conn.execute(
-                    "SELECT * FROM documents ORDER BY updated_at DESC"
-                ).fetchall()
+                clauses.append("status = 'indexed'")
+            if domain:
+                clauses.append("domain = ?")
+                params.append(domain)
+            where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            rows = self._conn.execute(
+                f"SELECT * FROM documents {where_sql} ORDER BY updated_at DESC",
+                params,
+            ).fetchall()
             return [self._row_to_doc(r) for r in rows]
 
     # ---------- 异步入库任务状态追踪 ----------

@@ -53,7 +53,7 @@ def _extract_finance_query_filters(
     for code, short_name in KNOWN_SHORT_NAMES.items():
         name_to_code[short_name] = code
     try:
-        for doc in sqlite_store.list_documents(only_indexed=True):
+        for doc in sqlite_store.list_documents(only_indexed=True, domain="finance"):
             meta = doc.get("metadata") or {}
             sc = str(meta.get("stock_code") or "").strip()
             cn = str(meta.get("company_name") or "").strip()

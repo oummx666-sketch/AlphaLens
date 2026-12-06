@@ -143,9 +143,20 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     @app.get("/api/plugins")
     async def list_plugins() -> Dict[str, Any]:
         c = _ctx()
+        all_indexed = c.sqlite_store.list_documents(only_indexed=True)
+        counts_by_domain: Dict[str, int] = {}
+        for d in all_indexed:
+            dom = str(d.get("domain") or "general")
+            counts_by_domain[dom] = counts_by_domain.get(dom, 0) + 1
         return {
             "plugins": [
-                {"name": p.name, "description": p.description}
+                {
+                    "name": p.name,
+                    "description": p.description,
+                    "doc_count": len(all_indexed)
+                    if p.name == "general"
+                    else counts_by_domain.get(p.name, 0),
+                }
                 for p in c.plugins.values()
             ]
         }
@@ -268,11 +279,15 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     # ---------- 3. 文档知识库与非阻塞增量入库（支持同步等待与后台任务两种模式） ----------
     @app.get("/api/documents")
     async def list_documents(
-        include_failed: bool = Query(default=False, description="是否包含失败或入库中文档")
+        include_failed: bool = Query(default=False, description="是否包含失败或入库中文档"),
+        domain: Optional[str] = Query(default=None, description="可选按领域过滤，如 finance / papers"),
     ) -> Dict[str, Any]:
         c = _ctx()
-        docs = c.sqlite_store.list_documents(only_indexed=not include_failed)
-        return {"total": len(docs), "documents": docs}
+        dom = (domain or "").strip().lower() or None
+        if dom == "all":
+            dom = None
+        docs = c.sqlite_store.list_documents(only_indexed=not include_failed, domain=dom)
+        return {"total": len(docs), "domain": dom or "all", "documents": docs}
 
     async def _run_ingest_pipeline(
         c: AppContainer,

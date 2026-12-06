@@ -1,16 +1,19 @@
-# AlphaLens · 多期财报混合检索与多步投研 Agent 平台
+# AlphaLens · 多领域混合检索与原生多步规划 Agent 平台
 
-**AlphaLens** 是一个面向 A 股多期上市公司定期报告（年报 / 季报）的工程级 **RAG 引擎 + 原生 Function Calling 多步规划 Agent 平台**。
+**AlphaLens** 是一个基于 **「领域无关通用底座 (`src/core/`) + 可插拔领域插件 (`src/domains/`)」** 架构的工程级 **RAG 引擎 + 原生 Function Calling 多步规划 Agent 平台**，目前已实盘落地 **A 股多期财报 (`finance`)** 与 **通用学术论文 (`papers`)** 双垂直领域插件同库共存与强隔离。
 
-项目不依赖 LangChain / LlamaIndex 等黑盒编排框架，采用 **「领域无关通用底座 (`src/core/`) + 可插拔领域插件 (`src/domains/`)」** 架构（通过 AST/静态单测锁死 `src/core/` 零金融耦合），完整落地了 PDF 表格保真解析、子进程崩溃隔离、SHA-256 双写原子状态机入库、Qdrant + BM25 + RRF + Rerank 混合检索、真流式 Function Calling Agent、SQL 表级授权与超时熔断、领域无关答案数字核验、FastAPI 异步 SSE 服务与无泄露离线消融评测闭环。
+项目不依赖 LangChain / LlamaIndex 等黑盒编排框架，通过静态架构红线测试锁死 `src/core/` 零垂直领域耦合，完整落地了 PDF 表格保真解析、子进程崩溃隔离、SHA-256 双写原子状态机入库、多领域 `domain` 防串库强隔离、Qdrant + BM25 + RRF + Rerank 混合检索、真流式 Function Calling Agent、SQL 表级授权与超时熔断、领域无关答案数字核验、FastAPI 异步 SSE 服务与无泄露离线消融评测闭环。
 
 ---
 
 ## 核心工程能力
 
-- **底座与领域插件彻底解耦**：
-  - `DomainPlugin` 契约收敛在 `src/core/domain.py`，由 `src/domains/registry.py` 动态注册装配，`src/core/` 与 `src/api/` 零金融字段硬编码（由 `tests/test_m51_hardening.py` 静态红线单测与第二插件热挂载测试保障）；
-  - 金融分词词典、动态财报元数据识别、多期财务指标抽取、安全只读 SQL 与 AST 计算器及 `/api/finance/metrics` 路由全部收敛在 `src/domains/finance/`。
+- **底座与多领域插件彻底解耦 + 同库强隔离**：
+  - `DomainPlugin` 契约收敛在 `src/core/domain.py`，由 `src/domains/registry.py` 动态注册装配，`src/core/` 与 `src/api/` 零领域字段硬编码（由 `tests/test_m51_hardening.py` 静态红线单测同时锁死金融与学术论文零耦合）；
+  - **已实盘落地双垂直领域插件**：
+    - `src/domains/finance/`：金融词典、动态财报元数据、多期财务指标抽取（溯源+勾稽）、巨潮抓取器、只读 `query_financial_sql`（白名单 `financial_metrics`）及动态挂载 `/api/finance/metrics`；
+    - `src/domains/papers/`：通用学术词典、实验表保真规则、论文元数据与 `academic_papers` 结构化抽取（关键实验指标原文数值回溯防幻觉）、公开 arXiv API 抓取器、只读 `query_papers_sql`（白名单 `academic_papers`）及动态挂载 `/api/papers`；
+  - **多领域 `domain` 防串库强隔离**：非 `general` 插件下 `rag_search` 强制绑定 `domain` 过滤（即使业务过滤零命中触发 `filter_fallback` 放宽，也只放宽业务键、严守 `domain` 边界），`list_documents` 与 `/api/documents?domain=` 严格按领域隔离；前端切换顶部知识库即可同步切换检索域、快捷示例与结构化看板。
 - **高鲁棒 PDF 表格保真解析与原子化异步入库**：
   - 表格 `bbox` 正文防重、跨页续表表头继承、错位标点数字还原、**分层解析加速**（短文档全页抽表，超大年报前 45 页精细抽表 + 尾页全量高速文本入库）；
   - **子进程崩溃隔离 + 跨平台低优先级/限核配置**（`ALPHALENS_PARSE_LOW_PRIORITY` / `ALPHALENS_PARSE_CPU_MASK`），隔离 PyMuPDF 底层 C 段错误；
@@ -44,17 +47,20 @@ flowchart TD
     ING --> EMB["BaseEmbedder 工厂 (API BGE-M3 / LocalBGEEmbedder)"]
     ING --> QDRANT["Qdrant 本地持久化向量库 (RLock并发保护)"]
     ING --> SQLITE["SQLite WAL (documents / chunks / traces / grounding_json)"]
-    ING --> FIN_EXT["FinancePlugin 多期财务抽取 (规则+勾稽+原文回溯+溯源页码)"]
-    FIN_EXT --> FIN_DB["SQLite financial_metrics (stock_code, period)"]
+    ING --> FIN_EXT["FinancePlugin 多期财务抽取 (规则+勾稽+原文回溯)"]
+    ING --> PAP_EXT["PapersPlugin 学术论文抽取 (实验表+原文指标回溯)"]
+    FIN_EXT --> FIN_DB["SQLite financial_metrics"]
+    PAP_EXT --> PAP_DB["SQLite academic_papers"]
 
-    AGENT --> T1["rag_search (Qdrant + BM25 + RRF + Parent回溯 + 降级透明Rerank)"]
-    AGENT --> T2["list_documents (动态感知库内文档范围)"]
-    AGENT --> T3["query_financial_sql (mode=ro · set_authorizer白名单 · 2s超时熔断)"]
-    AGENT --> T4["python_calculator (AST 安全算术求值)"]
+    AGENT --> T1["rag_search (Qdrant + BM25 + RRF + Parent + domain强隔离)"]
+    AGENT --> T2["list_documents (按domain隔离动态感知文档范围)"]
+    AGENT --> T3["领域只读SQL (mode=ro · set_authorizer单表白名单 · 2s超时)"]
+    AGENT --> T4["python_calculator (通用底座 AST 安全算术求值)"]
 
     T1 --> QDRANT
     T1 --> SQLITE
     T3 --> FIN_DB
+    T3 --> PAP_DB
 ```
 
 ---
@@ -65,9 +71,11 @@ flowchart TD
 - 抽取层 30 份独立金标对比：[eval_reports/m52_extraction_eval.md](eval_reports/m52_extraction_eval.md)
 - M5.3 无泄露检索消融 + 端到端盲测 + 性能成本账本：[eval_reports/m53_eval_report.md](eval_reports/m53_eval_report.md)
 
-### 1. 语料与索引一致性
-- **已入库文档**：**30 份**真实多期 A 股财报 PDF（20 家跨行业 2026Q3 三季报 + 10 家 140~389 页完整 2025A 年报，合计超 3,000 页）
-- **双写零差值校验**：总分块 **`13,346`**（`child: 8,746` / `parent: 3,697` / `table: 903`），**SQLite 可检索块 `9,649` == Qdrant 向量点 `9,649`**（`cli doctor` 零偏差）
+### 1. 语料与索引一致性（双领域同库共存）
+- **已入库文档**：共 **38 份**真实公开 PDF 同库共存：
+  - `finance`：**30 份**多期 A 股财报（20 家 2026Q3 三季报 + 10 家 140~389 页完整 2025A 年报，合计超 3,000 页）；
+  - `papers`：**8 篇**跨方向公开 arXiv 学术论文（2017~2024 年：Transformer / RAG / ViT / LoRA / ReAct / HyDE / Self-RAG / GraphRAG，涵盖 NLP / IR / Agent / 高效微调 / CV），自动抽取落表 `academic_papers` 并通过 **39 条**关键实验指标原文数值回溯校验；
+- **双写零差值校验**：总分块 **`16,189`**（`child: 10,953` / `parent: 4,333` / `table: 903`），**SQLite 可检索块 `11,856` == Qdrant 向量点 `11,856`**（`cli doctor` 差值 `0`、孤儿文档 `0`；8 篇论文二次入库 `8/8 SKIPPED`，2~7ms/份）。
 
 ### 2. 结构化财报抽取层评测（30 份 PDF × 7 字段 = 210 字段独立金标）
 
@@ -135,6 +143,14 @@ flowchart TD
 3. `A19`（`entity_number_mismatch`）：比亚迪员工总数 `869,622` 与技术人员 `127,665` 数值均正确，但模型分多级标题与独立表格展示，跨出单行/局部窗口导致实体绑定误判。
 4. `A38`（`refusal_fail`）：模型正确拒答宁德时代 2026Q3 未披露年度分红，但在解释核查过程时引用了检索关键词「每10股派发现金红利」，触发禁止子串误判。
 
+### 5. 双领域同库实盘验证（M6 通用学术论文插件 `papers` + 防串库隔离）
+
+在 30 份财报与 8 篇真实公开 arXiv 论文同库共存状态下，实测 DeepSeek 端到端 7 组任务：
+- **单篇消融精查（Self-RAG `2310.11511`）**：自动并行调用 `list_documents` + `query_papers_sql` + 6 次精确 `arxiv_id` 过滤 `rag_search` + 8 次 `python_calculator`，准确给出 4 类 reflection tokens（Table 1 p.4）与消融实验提升，27/27 来源 100% 属 `papers`；同时 Answer Grounding 诚实检出复杂多栏表中少量模型心算/记忆补全数字（无依据率 `27.12%`）。
+- **跨论文 SQL 汇总 + 指标计算（Transformer `1706.03762`）**：SQL 一次性汇总全部 8 篇年份/来源/核心方法，并精确算出 WMT14 En-Fr vs En-De BLEU 差值 `13.4`、比值 `1.4718`（TTFT `3.89s`），甚至主动发现原文 p.8 正文 `41.0` 与 Table 2 `41.8` 的内部不一致。
+- **多轮追问与指代消解（LoRA `2106.09685` + ReAct `2210.03629`）**：第 1 轮精确提取低秩公式、参数降 `10,000x` 与显存降 `3x`（TTFT `5.47s`，无依据率 **`0.0%`**）；第 2 轮自动消解“它”→ LoRA 并算出与 ReAct 年份差 `2` 年（TTFT `4.52s`，无依据率 **`0.0%`**）。
+- **跨表越权与双向防串库隔离**：越权查询 `financial_metrics`/`messages` 被直接拦截且由 SQLite `set_authorizer` 物理封死（TTFT `0.25s`，零泄露）；在 `papers` 域查询同库存在的“万科A 2026Q3 归母净利润”与未入库《DeepSeek-R1》严格零串库且诚实拒答；反向在 `finance` 域检索同库存在的“Self-RAG reflection tokens”同样 8/8 返回仅限 `finance` 财报（零泄露）并准确查出茅台 2025A 营收 `1,688.38` 亿元（无依据率 **`0.0%`**）。
+
 ---
 
 ## 目录结构
@@ -142,26 +158,27 @@ flowchart TD
 ```text
 AlphaLens/
 ├── src/
-│   ├── cli.py                       # 统一 CLI：ingest / refresh-metrics / doctor / fetch / stats / search / ask / chat / serve / eval / eval-extraction
-│   ├── core/                        # 【领域无关通用底座（静态单测锁死零金融耦合）】
+│   ├── cli.py                       # 统一 CLI：ingest / refresh-metrics / doctor / fetch / fetch-papers / stats / search / ask / chat / serve / eval / eval-extraction
+│   ├── core/                        # 【领域无关通用底座（静态单测锁死金融与学术论文零耦合）】
 │   │   ├── domain.py                # DomainPlugin 插件抽象契约与内置 GeneralPlugin
 │   │   ├── config.py                # pydantic-settings 配置中心
 │   │   ├── llm/client.py            # AsyncOpenAI 封装（chat / chat_stream_with_tools / structured_output）
 │   │   ├── embeddings/              # BaseEmbedder 抽象 + APIEmbedder(并发+退避重试) + LocalBGEEmbedder(可选本地推理)
-│   │   ├── storage/sqlite_store.py  # SQLite WAL + RLock（documents / chunks / sessions / messages / traces）
+│   │   ├── storage/sqlite_store.py  # SQLite WAL + RLock（documents 按 domain 隔离 / chunks / sessions / messages / traces）
 │   │   ├── ingestion/               # 分层 PDF 表格保真解析(子进程防崩) + Parent-Child 切块 + 原子双写增量管道
 │   │   ├── retrieval/               # QdrantVectorStore(RLock) + BM25Index(增量+快照) + APIReranker + HybridRetriever
-│   │   └── agent/                   # ToolRegistry + ConversationMemory + AgentEngine(真流式TTFT) + Grounding核验器
+│   │   └── agent/                   # ToolRegistry(domain强隔离) + AST安全计算器 + ConversationMemory + AgentEngine + Grounding核验器
 │   ├── domains/
-│   │   ├── registry.py              # 插件注册表与动态装配中心（装配 finance 与 core.domain.GeneralPlugin）
-│   │   └── finance/                 # 金融领域插件（词典 / 动态元数据 / 溯源勾稽抽取 / 巨潮抓取 / 安全SQL与AST计算器）
+│   │   ├── registry.py              # 插件注册表与动态装配中心（装配 general / finance / papers）
+│   │   ├── finance/                 # 金融财报插件（词典 / 动态元数据 / 溯源勾稽抽取 / 巨潮抓取 / 只读 SQL 与 /api/finance/metrics）
+│   │   └── papers/                  # 通用学术论文插件（词典 / 实验表规则 / 回溯校验抽取 / arXiv 抓取 / 只读 SQL 与 /api/papers）
 │   ├── api/                         # FastAPI 异步 SSE 后端、后台入库队列与 AppContainer 生命周期管理
 │   └── eval/                        # 冷/热检索消融、实体-数值绑定、安全对抗、独立金标抽取评测与成本账本
 ├── scripts/                         # 防泄题门禁审计脚本（validate_eval_dataset.py）与金标取证辅助脚本
-├── web/                             # 原生轻量单页前端（HTML + CSS + ES6 POST-SSE）
+├── web/                             # 原生轻量单页前端（支持切库联动、多期财务/论文双看板与异步上传）
 ├── eval_data/                       # 独立抽取金标、V2 无泄题检索消融集（60题）与端到端盲测集（42题）
 ├── eval_reports/                    # M5.2 抽取金标对比报告与 M5.3 完整评测/成本账本报告
-├── tests/                           # 48 项 pytest 单元测试、架构红线测试与 API 集成测试
+├── tests/                           # 54 项 pytest 单元测试、零耦合红线、防串库隔离与 API 集成测试
 ├── Dockerfile & docker-compose.yml  # 一键容器化部署
 └── pyproject.toml / requirements.txt
 ```
@@ -187,8 +204,12 @@ cp .env.example .env
 # （可选）通过巨潮接口批量下载 A 股多期财报 PDF
 python -m src.cli fetch --codes 600519,000858,002594 --years 2025,2026 --types A,Q3 --output data/pdfs
 
-# 增量入库（支持单 PDF 或目录，重复文件自动 SHA-256 毫秒跳过）
+# （可选）通过公开 arXiv API 批量下载学术论文 PDF（PowerShell 请给 --ids 加引号）
+python -m src.cli fetch-papers --ids "1706.03762,2005.11401,2106.09685,2310.11511" --output data/papers
+
+# 增量入库（按 --domain 选择插件，同库多领域强隔离，重复文件自动 SHA-256 毫秒跳过）
 python -m src.cli ingest data/pdfs --domain finance
+python -m src.cli ingest data/papers --domain papers
 
 # SQLite 与 Qdrant 一致性对账（带 --fix 自动修复漂移向量点）
 python -m src.cli doctor --fix
@@ -201,11 +222,12 @@ python -m src.cli serve --host 127.0.0.1 --port 8000
 ### 3. 问答、单元测试与可复现评测
 
 ```bash
-# 多步 Agent 命令行提问与交互多轮对话
-python -m src.cli ask "2026Q3营业收入排名前三的是哪几家公司？"
-python -m src.cli chat --domain finance
+# 多步 Agent 命令行提问与交互多轮对话（支持按 --domain 秒切财报/学术论文知识库）
+python -m src.cli ask "2026Q3营业收入排名前三的是哪几家公司？" --domain finance
+python -m src.cli ask "Self-RAG 论文提出了哪些 reflection tokens？" --domain papers
+python -m src.cli chat --domain papers
 
-# 运行全量单元测试与架构解耦红线测试（48 项）
+# 运行全量单元测试与架构解耦红线测试（54 项）
 pytest tests/ -v
 
 # 评测题库防泄题门禁审计
@@ -230,5 +252,5 @@ docker compose up --build -d
 
 1. **抽取层个别复杂列对齐边界**：在坚持零手工 `OVERRIDE` 前提下，30 份财报 210 个字段仍存在 1 处残余错列（宁德时代 `2026Q3` `total_assets_yi` 误取上年末值）；后续可通过合并单元格坐标级对齐或按报告期正则显式锁定“本报告期末”列进一步收敛。
 2. **超大年报尾部附注表格**：为平衡解析吞吐（300 页年报 < 30 秒），第 46 页后的审计附注默认采用高速纯文本入库而非逐页矢量边框抽表，如需对深层附注做精确单元格提取，可按需调大 `max_table_pages` 并走异步队列离线精解析。
-3. **跨领域多插件实盘验证**：当前底座解耦已通过静态红线单测与自定义测试插件热挂载验证，但生产真实语料目前仅跑完金融领域（`finance`）；下一步计划接入真实第二垂直领域插件（如学术论文分析）并补齐跨领域检索的 `domain` 强隔离。
+3. **自动化知识打包与插件自扩展（M7 规划）**：当前 `finance` 与 `papers` 双垂直领域插件已在同一底座实盘跑通且实现 `domain` 强隔离与前端切库联动；下一步可在此基础上构建“导入任意资料目录 → 自动识别领域并打包生成独立知识包/动态知识库 → 一键导入与热切换加载”的自动化知识库扩展能力。
 4. **单机存储向分布式扩展**：当前采用 Qdrant 本地嵌入式 + SQLite WAL，适合中小规模知识库单机部署；面向全市场数千家公司百万级分块演进时，可将 `QdrantVectorStore` 切至独立 Qdrant Server 集群、将 BM25 替换为 Elasticsearch / Qdrant Sparse Vectors，并将 SQLite 迁至 PostgreSQL + 独立任务队列。

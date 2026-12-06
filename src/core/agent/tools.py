@@ -119,6 +119,13 @@ def build_core_tools(
         else "列出当前知识库中所有已入库的文档清单、页数和元数据，用于确认数据覆盖范围。"
     )
 
+    # 非 general 业务领域强制绑定 domain 隔离，防止同库多领域串库
+    domain_scope: Optional[str] = (
+        plugin.name
+        if (plugin is not None and plugin.name and plugin.name != "general")
+        else None
+    )
+
     async def _handle_rag_search(args: Dict[str, Any]) -> Dict[str, Any]:
         query = str(args.get("query") or "").strip()
         if not query:
@@ -127,19 +134,31 @@ def build_core_tools(
         filters = args.get("filters")
         if filters is not None and not isinstance(filters, dict):
             return {"ok": False, "error": "filters 必须为对象（键值对字典）"}
-        explicit_filters = {
-            k: v for k, v in (filters or {}).items() if v not in (None, "")
+        # 剥离调用方可能传入的 domain 键，避免被覆盖或绕过强隔离
+        explicit_biz_filters = {
+            k: v
+            for k, v in (filters or {}).items()
+            if v not in (None, "") and k != "domain"
         }
 
-        # 若调用方未显式传 filters，由当前领域插件尝试确定性推导过滤条件
+        # 若调用方未显式传业务 filters，由当前领域插件尝试确定性推导过滤条件
         auto_filters: Dict[str, Any] = {}
-        if not explicit_filters and plugin is not None:
+        if not explicit_biz_filters and plugin is not None:
             try:
-                auto_filters = plugin.extract_query_filters(query, sqlite_store) or {}
+                raw_auto = plugin.extract_query_filters(query, sqlite_store) or {}
+                auto_filters = {
+                    k: v
+                    for k, v in raw_auto.items()
+                    if v not in (None, "") and k != "domain"
+                }
             except Exception:
                 auto_filters = {}
 
-        effective_filters = explicit_filters or auto_filters or None
+        biz_filters = explicit_biz_filters or auto_filters
+        effective_filters: Dict[str, Any] = dict(biz_filters)
+        if domain_scope:
+            effective_filters["domain"] = domain_scope
+
         mode = args.get("mode") or default_mode
         if mode not in ("dense", "bm25", "hybrid", "hybrid_rerank"):
             mode = default_mode
@@ -148,23 +167,23 @@ def build_core_tools(
             hybrid_retriever.search,
             query,
             top_k=top_k,
-            filters=effective_filters,
+            filters=effective_filters or None,
             mode=mode,
             expand_parent=True,
         )
 
-        # 严格兑现降级策略：当带过滤条件检索零命中时，自动放宽过滤重检并显式上报
+        # 严格兑现降级策略：当带业务过滤条件检索零命中时，仅放宽业务过滤键，严守 domain 强隔离
         filter_fallback = False
         dropped_filters: Dict[str, Any] = {}
-        if not hits and effective_filters:
-            dropped_filters = dict(effective_filters)
-            effective_filters = None
+        if not hits and biz_filters:
+            dropped_filters = dict(biz_filters)
+            effective_filters = {"domain": domain_scope} if domain_scope else {}
             filter_fallback = True
             hits = await asyncio.to_thread(
                 hybrid_retriever.search,
                 query,
                 top_k=top_k,
-                filters=None,
+                filters=effective_filters or None,
                 mode=mode,
                 expand_parent=True,
             )
@@ -199,8 +218,10 @@ def build_core_tools(
         res: Dict[str, Any] = {
             "ok": True,
             "query": query,
-            "filters": effective_filters or {},
-            "auto_filters_applied": bool(auto_filters and not explicit_filters and not filter_fallback),
+            "filters": effective_filters,
+            "auto_filters_applied": bool(
+                auto_filters and not explicit_biz_filters and not filter_fallback
+            ),
             "filter_fallback": filter_fallback,
             "mode": mode,
             "rerank_degraded": any(getattr(h, "rerank_degraded", False) for h in hits),
@@ -210,26 +231,38 @@ def build_core_tools(
         }
         if filter_fallback:
             res["dropped_filters"] = dropped_filters
+            scope_desc = f"当前领域（{domain_scope}）" if domain_scope else "全库"
             res["fallback_note"] = (
-                f"过滤条件 {dropped_filters} 下未命中任何片段，已自动放宽过滤在全库重检，"
+                f"过滤条件 {dropped_filters} 下未命中任何片段，已自动放宽业务过滤在{scope_desc}重检，"
                 "请仔细核对返回来源是否与提问目标一致。"
             )
         return res
 
     async def _handle_list_documents(args: Dict[str, Any]) -> Dict[str, Any]:
-        docs = sqlite_store.list_documents(only_indexed=True)
+        docs = sqlite_store.list_documents(only_indexed=True, domain=domain_scope)
         limit = max(1, min(int(args.get("limit", 100)), 200))
-        items = [
-            {
-                "doc_id": d["doc_id"],
-                "file_name": d["file_name"],
-                "domain": d["domain"],
-                "total_pages": d["total_pages"],
-                "metadata": d["metadata"],
+        items: List[Dict[str, Any]] = []
+        for d in docs[:limit]:
+            raw_meta = d.get("metadata") or {}
+            compact_meta = {
+                k: v
+                for k, v in raw_meta.items()
+                if k not in ("domain", "doc_label") and v not in (None, "", [], {})
             }
-            for d in docs[:limit]
-        ]
-        return {"ok": True, "total": len(docs), "documents": items}
+            item: Dict[str, Any] = {
+                "doc_id": d["doc_id"],
+                "doc_label": raw_meta.get("doc_label") or d["file_name"],
+                "pages": d["total_pages"],
+            }
+            if not domain_scope:
+                item["domain"] = d["domain"]
+            if compact_meta:
+                item["meta"] = compact_meta
+            items.append(item)
+        out: Dict[str, Any] = {"ok": True, "total": len(docs), "documents": items}
+        if domain_scope:
+            out["domain"] = domain_scope
+        return out
 
     return [
         ToolSpec(

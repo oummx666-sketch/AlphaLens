@@ -27,6 +27,7 @@ from src.core.retrieval import (
 from src.core.storage import SQLiteStore
 from src.domains.finance import FinancePlugin
 from src.domains.finance.fetcher import fetch_cninfo_reports
+from src.domains.papers.fetcher import fetch_arxiv_papers
 from src.domains.registry import create_plugin, list_plugin_names
 from src.eval import (
     evaluate_extraction_against_gold,
@@ -94,12 +95,20 @@ async def _cmd_ingest(args: argparse.Namespace) -> None:
             counts[res.status] = counts.get(res.status, 0) + 1
             extra = ""
             if res.plugin_result and res.plugin_result.get("status") == "saved":
-                m = res.plugin_result["metrics"]
-                extra = (
-                    f" | {res.plugin_result['stock_code']} {res.plugin_result['period']}"
-                    f" ({res.plugin_result['extraction_source']})"
-                    f" 营收={m.get('revenue_yi')}亿 净利={m.get('net_profit_yi')}亿"
-                )
+                if "metrics" in res.plugin_result:
+                    m = res.plugin_result["metrics"]
+                    extra = (
+                        f" | {res.plugin_result['stock_code']} {res.plugin_result['period']}"
+                        f" ({res.plugin_result['extraction_source']})"
+                        f" 营收={m.get('revenue_yi')}亿 净利={m.get('net_profit_yi')}亿"
+                    )
+                elif "title" in res.plugin_result:
+                    extra = (
+                        f" | {res.plugin_result.get('year') or '-'} {res.plugin_result.get('venue') or '-'}"
+                        f" arXiv:{res.plugin_result.get('arxiv_id') or '-'}"
+                        f" ({res.plugin_result.get('extraction_source')})"
+                        f" 指标={res.plugin_result.get('verified_metrics_count', 0)}"
+                    )
             print(
                 f"  [{idx}/{len(pdfs)}] {res.status.upper():<7} {res.file_name} "
                 f"| 页={res.total_pages} 块={res.total_chunks} ({res.elapsed_ms:.0f}ms){extra}",
@@ -151,6 +160,25 @@ def _cmd_stats(args: argparse.Namespace) -> None:
                     f"总资产={r['total_assets_yi']}亿 ROE={r['roe']}% EPS={r['eps']} "
                     f"[{r['extraction_source']}]"
                 )
+
+        has_ap = sqlite_store.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='academic_papers'"
+        ).fetchone()
+        if has_ap:
+            p_rows = sqlite_store.conn.execute(
+                """
+                SELECT arxiv_id, year, venue, title, extraction_source
+                FROM academic_papers
+                ORDER BY year DESC NULLS LAST, title ASC
+                """
+            ).fetchall()
+            print(f"\n===== 学术论文结构化表 ({len(p_rows)} 篇) =====")
+            for r in p_rows:
+                print(
+                    f"  {r['year'] or '-':<4} {r['venue'] or '-':<8} "
+                    f"arXiv:{r['arxiv_id'] or '-':<11} | {(r['title'] or '')[:64]} "
+                    f"[{r['extraction_source']}]"
+                )
     finally:
         vector_store.close()
         sqlite_store.close()
@@ -169,10 +197,16 @@ def _cmd_search(args: argparse.Namespace) -> None:
     embedder = create_embedder(settings)
     try:
         filters: Dict[str, object] = {}
+        if plugin.name != "general":
+            filters["domain"] = plugin.name
         if args.company:
             filters["stock_code"] = args.company
         if args.period:
             filters["period"] = args.period
+        if getattr(args, "arxiv_id", None):
+            filters["arxiv_id"] = args.arxiv_id
+        if getattr(args, "year", None) is not None:
+            filters["year"] = args.year
 
         q_vec = embedder.embed_query(args.query)
         v_hits = vector_store.search(q_vec, top_k=args.top_k, filters=filters or None)
@@ -514,6 +548,21 @@ def _cmd_fetch(args: argparse.Namespace) -> None:
         )
 
 
+def _cmd_fetch_papers(args: argparse.Namespace) -> None:
+    ids = [x.strip() for x in (args.ids or "").split(",") if x.strip()]
+    results = fetch_arxiv_papers(
+        arxiv_ids=ids or None,
+        query=args.query,
+        max_results=args.max_results,
+        output_dir=args.output,
+    )
+    for r in results:
+        print(
+            f"  arXiv:{r.arxiv_id:<11} -> {r.status.upper():<10} {r.file_path or r.message} | {r.title[:60]}",
+            flush=True,
+        )
+
+
 def _cmd_doctor(args: argparse.Namespace) -> None:
     """SQLite 与 Qdrant 一致性对账诊断；带 --fix 时自动补齐缺失或漂移的向量点。"""
     settings = get_settings()
@@ -700,6 +749,8 @@ def main() -> None:
     p_sea.add_argument("--domain", default="finance", choices=plugin_choices)
     p_sea.add_argument("--company", default=None, help="按 stock_code 过滤")
     p_sea.add_argument("--period", default=None, help="按报告期过滤，如 2026Q3")
+    p_sea.add_argument("--arxiv-id", default=None, help="按 arXiv 编号过滤，如 1706.03762")
+    p_sea.add_argument("--year", type=int, default=None, help="按论文发表年份过滤，如 2023")
     p_sea.add_argument("--top-k", type=int, default=5)
 
     p_ask = sub.add_parser("ask", help="使用多步 Function Calling Agent 执行问答")
@@ -730,6 +781,12 @@ def main() -> None:
     p_fetch.add_argument("--years", default="2025,2026", help="逗号分隔年份")
     p_fetch.add_argument("--types", default="A,Q3", help="逗号分隔报告类型 A,Q3,H1,Q1")
     p_fetch.add_argument("--output", default="data/fetched_pdfs")
+
+    p_fp = sub.add_parser("fetch-papers", help="通过公开 arXiv API 批量下载学术论文 PDF")
+    p_fp.add_argument("--ids", default=None, help="逗号分隔 arXiv ID，如 1706.03762,2005.11401")
+    p_fp.add_argument("--query", default=None, help="按关键词检索 arXiv（与 --ids 二选一）")
+    p_fp.add_argument("--max-results", type=int, default=8, help="关键词检索最大篇数（默认 8）")
+    p_fp.add_argument("--output", default="data/papers", help="PDF 保存目录")
 
     p_eval = sub.add_parser("eval", help="运行无泄露检索四模式消融与 Agent 盲测评测")
     p_eval.add_argument("--retrieval-file", default=None, help="检索消融题库 JSON")
@@ -777,6 +834,8 @@ def main() -> None:
         uvicorn.run("src.api.server:app", host=args.host, port=args.port, reload=False)
     elif args.command == "fetch":
         _cmd_fetch(args)
+    elif args.command == "fetch-papers":
+        _cmd_fetch_papers(args)
     elif args.command == "eval":
         asyncio.run(_cmd_eval(args))
     elif args.command == "eval-extraction":

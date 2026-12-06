@@ -4,6 +4,65 @@ const state = {
   sessionId: null,
   streaming: false,
   metricsData: [],
+  plugins: [],
+};
+
+const DOMAIN_PRESETS = {
+  finance: {
+    title: "已加载「金融财报」知识库（domain=finance 强隔离）",
+    desc: "自动装配只读财务 SQL、财报混合检索与 AST 安全计算器，仅在财报知识库内检索，绝不跨库串扰。",
+    placeholder: "输入财报问题（Enter 发送）。支持连续追问，例如：那它 2025 年全年营收呢？",
+    examples: [
+      {
+        label: "亏损公司排查 + 净利率计算 + 茅台年报风险",
+        q: "2026Q3归母净利润为亏损的是哪家公司？它的营收和归母净利润分别是多少？请用计算器算出它的净利率，并检索贵州茅台2025年报提到的主要风险。",
+      },
+      {
+        label: "2026Q3 全库营收/净利排行与净利率冠军",
+        q: "对比库内所有公司2026Q3的营业收入和归母净利润排名，并计算净利率最高的是哪家？",
+      },
+      {
+        label: "茅台多期财报（2025A vs 2026Q3）纵向对比",
+        q: "贵州茅台2025年报和2026三季报的营业收入与归母净利润分别是多少？",
+      },
+      {
+        label: "查看当前金融库覆盖范围",
+        q: "查看当前知识库已经入库了哪些公司的哪些报告期？",
+      },
+    ],
+  },
+  papers: {
+    title: "已加载「通用学术论文」知识库（domain=papers 强隔离）",
+    desc: "自动装配论文结构化 SQL（academic_papers）、论文实验表混合检索与 AST 计算器，仅在论文库内检索。",
+    placeholder: "输入学术论文问题（Enter 发送），例如：总结库内所有论文的发表年份与核心方法，或查某篇消融实验。",
+    examples: [
+      {
+        label: "跨论文 SQL 汇总（标题/年份/核心方法/数据集）",
+        q: "列出当前论文知识库中所有已入库论文的年份、会议/来源、核心方法与主要评测数据集。",
+      },
+      {
+        label: "单篇方法细节与消融实验原文精查",
+        q: "Self-RAG 论文提出了哪些特殊 reflection tokens？在实验部分它相比标准 RAG 有哪些主要提升？",
+      },
+      {
+        label: "跨论文指标对比与计算器差值分析",
+        q: "对比 Transformer 与 LoRA 两篇论文的核心动机、参数/架构特点，并检索它们在主要基准上的实验指标。",
+      },
+      {
+        label: "查看当前论文库文档清单",
+        q: "当前论文库中已经入库了哪些学术论文？",
+      },
+    ],
+  },
+  general: {
+    title: "已加载「通用全库」模式（general）",
+    desc: "跨所有已入库 PDF 文档执行混合检索与多步问答（无领域专属表假设）。",
+    placeholder: "输入任意文档问题（Enter 发送，Shift+Enter 换行）。",
+    examples: [
+      { label: "查看全库已入库文档清单", q: "列出当前知识库中已入库的文档概览。" },
+      { label: "跨文档事实检索", q: "检索知识库中与 RAG 或检索增强生成相关的内容并注明来源页码。" },
+    ],
+  },
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -120,6 +179,53 @@ function switchTab(tabName) {
   if (tabName === "traces") loadTraces();
 }
 
+function renderWelcomeCard(domainName) {
+  const box = $("#chatMessages");
+  const preset = DOMAIN_PRESETS[domainName] || {
+    title: `已加载「${domainName}」知识库`,
+    desc: "系统已切换至该领域专属检索域与工具组，支持多步规划与原文页码溯源。",
+    placeholder: "输入问题（Enter 发送，Shift+Enter 换行）。",
+    examples: [{ label: "查看当前库文档清单", q: "列出当前知识库中已入库的文档。" }],
+  };
+  const pl = state.plugins.find((p) => p.name === domainName);
+  const countBadge =
+    pl && pl.doc_count != null ? ` · 当前已索引 ${pl.doc_count} 份文档` : "";
+  $("#chatInput").placeholder = preset.placeholder;
+  if (!box.querySelector(".msg-row")) {
+    box.innerHTML = `
+      <div class="welcome-card">
+        <h2>${escHtml(preset.title)}${escHtml(countBadge)}</h2>
+        <p>${escHtml(preset.desc)}</p>
+        <div class="example-grid">
+          ${preset.examples
+            .map(
+              (ex) =>
+                `<button class="example-chip" data-q="${escHtml(ex.q)}">${escHtml(ex.label)}</button>`
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+    box.querySelectorAll(".example-chip").forEach((chip) =>
+      chip.addEventListener("click", () => {
+        $("#chatInput").value = chip.dataset.q;
+        sendQuestion(chip.dataset.q);
+      })
+    );
+  }
+}
+
+function onDomainChanged() {
+  const activeDomain = $("#domainSelect").value;
+  if ($("#uploadDomain") && Array.from($("#uploadDomain").options).some((o) => o.value === activeDomain)) {
+    $("#uploadDomain").value = activeDomain;
+  }
+  if ($("#boardViewSelect") && (activeDomain === "finance" || activeDomain === "papers")) {
+    $("#boardViewSelect").value = activeDomain;
+  }
+  renderWelcomeCard(activeDomain);
+}
+
 async function loadPlugins() {
   try {
     const res = await fetch("/api/plugins");
@@ -127,19 +233,44 @@ async function loadPlugins() {
     const data = await res.json();
     const plugins = data.plugins || [];
     if (!plugins.length) return;
+    state.plugins = plugins;
+    const preferred =
+      plugins.find((p) => p.name !== "general")?.name || plugins[0].name;
+
     for (const selId of ["#domainSelect", "#uploadDomain"]) {
       const sel = $(selId);
       if (!sel) continue;
-      const prevVal = sel.value;
+      const prevVal = sel.dataset.userSelected ? sel.value : "";
       sel.innerHTML = "";
       for (const p of plugins) {
-        const label = p.description ? `${p.name} — ${p.description.slice(0, 22)}` : p.name;
-        sel.add(new Option(label, p.name));
+        const cnt = p.doc_count != null ? ` (${p.doc_count}份)` : "";
+        const desc = p.description ? ` — ${p.description.slice(0, 18)}` : "";
+        sel.add(new Option(`${p.name}${desc}${cnt}`, p.name));
       }
-      if (plugins.some((p) => p.name === prevVal)) {
+      if (prevVal && plugins.some((p) => p.name === prevVal)) {
         sel.value = prevVal;
+      } else {
+        sel.value = preferred;
       }
     }
+
+    const filterSel = $("#docsDomainFilter");
+    if (filterSel) {
+      const prevFilter = filterSel.value || "all";
+      filterSel.innerHTML = "";
+      filterSel.add(new Option("全部领域", "all"));
+      for (const p of plugins) {
+        if (p.name === "general") continue;
+        const cnt = p.doc_count != null ? ` (${p.doc_count}份)` : "";
+        filterSel.add(new Option(`${p.name}${cnt}`, p.name));
+      }
+      filterSel.add(new Option("general", "general"));
+      if (Array.from(filterSel.options).some((o) => o.value === prevFilter)) {
+        filterSel.value = prevFilter;
+      }
+    }
+
+    onDomainChanged();
   } catch (e) {
     console.warn("loadPlugins error", e);
   }
@@ -421,7 +552,63 @@ const METRIC_LABELS = {
   eps: "基本每股收益（元）",
 };
 
+async function loadPapersBoard() {
+  const note = $("#papersBoardNote");
+  const tbody = $("#papersTable tbody");
+  try {
+    const res = await fetch("/api/papers");
+    if (!res.ok) {
+      note.textContent = "学术论文插件未挂载或暂无数据";
+      tbody.innerHTML = "";
+      return;
+    }
+    const data = await res.json();
+    const items = data.items || [];
+    note.textContent = `共 ${data.total ?? items.length} 篇已抽取论文`;
+    tbody.innerHTML = items
+      .map((p) => {
+        const ds = Array.isArray(p.datasets) ? p.datasets.join(", ") : "";
+        const kms = Array.isArray(p.key_metrics)
+          ? p.key_metrics
+              .slice(0, 3)
+              .map((m) => `${m.metric_name || ""}: ${m.value ?? ""}`)
+              .join("；")
+          : "";
+        return `
+          <tr>
+            <td style="font-family:var(--font-mono);font-size:11.5px;">${escHtml(p.arxiv_id || p.doc_id || "—")}</td>
+            <td style="white-space:normal;max-width:260px;"><strong>${escHtml(p.title || "—")}</strong></td>
+            <td style="white-space:normal;max-width:160px;">${escHtml(p.authors || "—")}</td>
+            <td class="num">${escHtml(p.year ?? "—")}</td>
+            <td><span class="pill pill-blue">${escHtml(p.venue || "arXiv")}</span></td>
+            <td style="white-space:normal;max-width:280px;">${escHtml((p.core_method || "—").slice(0, 140))}</td>
+            <td style="white-space:normal;max-width:180px;">${escHtml(ds || "—")}</td>
+            <td style="white-space:normal;max-width:240px;">${escHtml(kms || "—")}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  } catch (e) {
+    note.textContent = `加载失败：${e.message}`;
+  }
+}
+
 async function loadBoard() {
+  const view = ($("#boardViewSelect") && $("#boardViewSelect").value) || "finance";
+  const isPapers = view === "papers";
+  $("#financeBoardView").classList.toggle("hidden", isPapers);
+  $("#papersBoardView").classList.toggle("hidden", !isPapers);
+  $("#periodFilterWrap").classList.toggle("hidden", isPapers);
+  $("#metricSelectWrap").classList.toggle("hidden", isPapers);
+  if (isPapers) {
+    $("#boardHeading").textContent = "学术论文结构化总览";
+    $("#boardSubtitle").textContent = "只读 academic_papers 表 · 原文回溯核验 · 跨论文方法与实验指标总览";
+    await loadPapersBoard();
+    return;
+  }
+  $("#boardHeading").textContent = "多期财务对比看板";
+  $("#boardSubtitle").textContent = "只读 financial_metrics 表 · 严格 NULL 隔离不填 0 · 净利率现场计算";
+
   const periodSel = $("#periodFilter");
   const activePeriod = periodSel.value || "";
   const url = activePeriod ? `/api/finance/metrics?period=${encodeURIComponent(activePeriod)}` : "/api/finance/metrics";
@@ -526,19 +713,23 @@ function renderMetricsTable() {
 
 /* ---------- 文档知识库与上传入库 ---------- */
 async function loadDocuments() {
-  const res = await fetch("/api/documents");
+  const dom = ($("#docsDomainFilter") && $("#docsDomainFilter").value) || "all";
+  const url = dom && dom !== "all" ? `/api/documents?domain=${encodeURIComponent(dom)}` : "/api/documents";
+  const res = await fetch(url);
   const data = await res.json();
-  $("#docSummaryBadge").textContent = `共 ${data.total} 份已索引文档`;
+  $("#docSummaryBadge").textContent = `共 ${data.total} 份已索引文档` + (dom !== "all" ? ` (${dom})` : "");
   const tbody = $("#docsTable tbody");
   tbody.innerHTML = (data.documents || [])
     .map((d) => {
       const m = d.metadata || {};
+      const keyId = m.stock_code || (m.arxiv_id ? `arXiv:${m.arxiv_id}` : m.venue || "—");
+      const timeTag = m.period || (m.year ? String(m.year) : "—");
       return `
         <tr>
           <td><strong>${escHtml(m.doc_label || d.file_name)}</strong><div style="font-size:11px;color:#64748b;">${escHtml(d.file_name)}</div></td>
           <td><span class="pill pill-blue">${escHtml(d.domain)}</span></td>
-          <td>${escHtml(m.stock_code || "—")}</td>
-          <td>${escHtml(m.period || "—")}</td>
+          <td>${escHtml(keyId)}</td>
+          <td>${escHtml(timeTag)}</td>
           <td class="num">${d.total_pages}</td>
           <td class="num">${d.chunk_count}</td>
           <td style="font-family:var(--font-mono);font-size:11px;color:#94a3b8;">${escHtml((d.sha256 || "").slice(0, 12))}</td>
@@ -586,6 +777,7 @@ async function handleFileUpload(file) {
           `状态: ${String(data.status || "done").toUpperCase()} | 任务: ${jobId} | 文件: ${data.file_name || file.name}\n` +
           `页数: ${data.total_pages ?? 0} | 总块: ${data.total_chunks ?? 0} | 可检索块: ${data.searchable_chunks ?? 0} | 耗时: ${Math.round(data.elapsed_ms || 0)}ms\n` +
           `元数据: ${JSON.stringify(data.metadata || {})}`;
+        loadPlugins();
         loadDocuments();
         loadHealth();
         return;
@@ -659,14 +851,24 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#newSessionBtn").addEventListener("click", () => {
     state.sessionId = null;
     switchTab("chat");
-    $("#chatMessages").innerHTML = `
-      <div class="welcome-card">
-        <h2>新会话已创建</h2>
-        <p>输入任意财报问题即可开启多轮投研分析。</p>
-      </div>
-    `;
+    $("#chatMessages").innerHTML = "";
+    renderWelcomeCard($("#domainSelect").value);
     loadSessions();
   });
+
+  $("#domainSelect").addEventListener("change", () => {
+    $("#domainSelect").dataset.userSelected = "1";
+    onDomainChanged();
+  });
+  $("#uploadDomain").addEventListener("change", () => {
+    $("#uploadDomain").dataset.userSelected = "1";
+  });
+  if ($("#boardViewSelect")) {
+    $("#boardViewSelect").addEventListener("change", loadBoard);
+  }
+  if ($("#docsDomainFilter")) {
+    $("#docsDomainFilter").addEventListener("change", loadDocuments);
+  }
 
   $$(".example-chip").forEach((chip) =>
     chip.addEventListener("click", () => {

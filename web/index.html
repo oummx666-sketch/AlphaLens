@@ -19,8 +19,8 @@
       </div>
 
       <nav class="nav-tabs" aria-label="主导航">
-        <button class="nav-btn active" data-tab="chat">💬 多步投研问答</button>
-        <button class="nav-btn" data-tab="board">📊 多期财务看板</button>
+        <button class="nav-btn active" data-tab="chat">💬 多步智能问答</button>
+        <button class="nav-btn" data-tab="board">📊 领域知识看板</button>
         <button class="nav-btn" data-tab="docs">📂 文档库与入库</button>
         <button class="nav-btn" data-tab="traces">📡 Trace 可观测性</button>
       </nav>
@@ -48,15 +48,15 @@
       <section id="tab-chat" class="tab-panel active">
         <header class="topbar">
           <div>
-            <h1>多步投研问答</h1>
-            <p class="subtitle">真流式原生 Function Calling · SQL 四重安全防线 · AST 安全计算器 · RRF + Parent 回溯</p>
+            <h1>多步智能问答</h1>
+            <p class="subtitle">切换知识库即热加载对应领域检索与工具 · 真流式 Function Calling · 四重安全防线 · 原文溯源</p>
           </div>
           <div class="controls-inline">
             <label class="select-wrap">
-              <span>插件</span>
+              <span>知识库 / 插件</span>
               <select id="domainSelect">
-                <option value="finance" selected>金融财报 (finance)</option>
-                <option value="general">通用文档 (general)</option>
+                <option value="finance" selected>finance</option>
+                <option value="general">general</option>
               </select>
             </label>
             <label class="select-wrap">
@@ -102,19 +102,26 @@
         </form>
       </section>
 
-      <!-- 2. 多期财务对比看板 -->
+      <!-- 2. 领域结构化知识看板（财务多期 / 学术论文总览） -->
       <section id="tab-board" class="tab-panel">
         <header class="topbar">
           <div>
-            <h1>多期财务对比看板</h1>
-            <p class="subtitle">只读 financial_metrics 表 · 严格 NULL 隔离不填 0 · 净利率现场计算</p>
+            <h1 id="boardHeading">领域知识看板</h1>
+            <p class="subtitle" id="boardSubtitle">只读结构化知识表 · 严格 NULL 隔离 · 按领域动态加载</p>
           </div>
           <div class="controls-inline">
             <label class="select-wrap">
+              <span>视图</span>
+              <select id="boardViewSelect">
+                <option value="finance" selected>多期财务指标 (finance)</option>
+                <option value="papers">学术论文结构化总览 (papers)</option>
+              </select>
+            </label>
+            <label class="select-wrap" id="periodFilterWrap">
               <span>报告期</span>
               <select id="periodFilter"></select>
             </label>
-            <label class="select-wrap">
+            <label class="select-wrap" id="metricSelectWrap">
               <span>排行指标</span>
               <select id="metricSelect">
                 <option value="revenue_yi">营业收入（亿元）</option>
@@ -131,7 +138,7 @@
           </div>
         </header>
 
-        <div class="panel-scroll">
+        <div class="panel-scroll" id="financeBoardView">
           <div class="card">
             <div class="card-header">
               <h3 id="chartTitle">指标横向排行</h3>
@@ -168,6 +175,32 @@
             </div>
           </div>
         </div>
+
+        <div class="panel-scroll hidden" id="papersBoardView">
+          <div class="card">
+            <div class="card-header">
+              <h3>已抽取学术论文结构化总览（academic_papers）</h3>
+              <span id="papersBoardNote" class="badge-muted"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="papersTable">
+                <thead>
+                  <tr>
+                    <th>arXiv / 标识</th>
+                    <th>论文标题</th>
+                    <th>作者</th>
+                    <th class="num">年份</th>
+                    <th>会议/期刊</th>
+                    <th>核心方法</th>
+                    <th>评测数据集</th>
+                    <th>关键指标</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- 3. 文档库与拖拽上传入库 -->
@@ -177,7 +210,15 @@
             <h1>文档知识库与动态增量入库</h1>
             <p class="subtitle">拖拽上传任意新 PDF 自动执行表格保真解析、Parent-Child 切块、Qdrant+BM25 写入与 SHA-256 幂等去重</p>
           </div>
-          <button id="refreshDocsBtn" class="ghost-btn">刷新列表</button>
+          <div class="controls-inline">
+            <label class="select-wrap">
+              <span>领域过滤</span>
+              <select id="docsDomainFilter">
+                <option value="all" selected>全部领域</option>
+              </select>
+            </label>
+            <button id="refreshDocsBtn" class="ghost-btn">刷新列表</button>
+          </div>
         </header>
 
         <div class="panel-scroll">
@@ -214,8 +255,8 @@
                   <tr>
                     <th>文档标签 / 文件名</th>
                     <th>领域</th>
-                    <th>股票代码</th>
-                    <th>报告期</th>
+                    <th>关键标识</th>
+                    <th>期次 / 年份</th>
                     <th class="num">页数</th>
                     <th class="num">分块数</th>
                     <th>SHA-256</th>

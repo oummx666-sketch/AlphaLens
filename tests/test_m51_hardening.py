@@ -63,9 +63,17 @@ def _make_sample_pdf(path: Path, text: str) -> Path:
 
 
 def test_core_has_zero_domain_coupling():
-    """静态架构红线：src/core/ 绝不允许反向导入 src.domains 或硬编码金融表/股票字段。"""
+    """静态架构红线：src/core/ 绝不允许反向导入 src.domains 或硬编码任何垂直领域表/字段。"""
     core_dir = PROJECT_ROOT / "src" / "core"
-    forbidden_tokens = ("src.domains", "financial_metrics", "stock_code")
+    forbidden_tokens = (
+        "src.domains",
+        "financial_metrics",
+        "stock_code",
+        "academic_papers",
+        "arxiv_id",
+        "FinancePlugin",
+        "PapersPlugin",
+    )
     for py_file in core_dir.rglob("*.py"):
         content = py_file.read_text(encoding="utf-8")
         for token in forbidden_tokens:
