@@ -54,7 +54,7 @@ flowchart TD
     PAP_EXT --> PAP_DB["SQLite academic_papers"]
 
     AGENT --> T1["rag_search (Qdrant + BM25 + RRF + Parent + domain强隔离)"]
-    AGENT --> T2["list_documents (按domain隔离动态感知文档范围)"]
+    AGENT --> T2["read_page & list_documents (按domain隔离整页精读与文档范围感知)"]
     AGENT --> T3["领域只读SQL (mode=ro · set_authorizer单表白名单 · 2s超时)"]
     AGENT --> T4["python_calculator (通用底座 AST 安全算术求值)"]
 
@@ -168,7 +168,7 @@ AlphaLens/
 │   │   ├── storage/sqlite_store.py  # SQLite WAL + RLock（documents 按 domain 隔离 / chunks / sessions / messages / traces）
 │   │   ├── ingestion/               # 分层 PDF 表格保真解析(子进程防崩) + Parent-Child 切块 + 原子双写增量管道
 │   │   ├── retrieval/               # QdrantVectorStore(RLock) + BM25Index(增量+快照) + APIReranker + HybridRetriever
-│   │   └── agent/                   # ToolRegistry(domain强隔离) + AST安全计算器 + ConversationMemory + AgentEngine + Grounding核验器
+│   │   └── agent/                   # ToolRegistry(domain强隔离+read_page整页精读) + AST计算器 + Memory + AgentEngine(16K阶梯裁剪) + Grounding核验器
 │   ├── domains/
 │   │   ├── registry.py              # 插件注册表与动态装配中心（装配 general / finance / papers）
 │   │   ├── finance/                 # 金融财报插件（词典 / 动态元数据 / 溯源勾稽抽取 / 巨潮抓取 / 只读 SQL 与 /api/finance/metrics）
@@ -179,7 +179,7 @@ AlphaLens/
 ├── web/                             # 原生轻量单页前端（支持切库联动、多期财务/论文双看板与异步上传）
 ├── eval_data/                       # 独立抽取金标、V2 无泄题检索消融集（60题）与端到端盲测集（42题）
 ├── eval_reports/                    # M5.2 抽取金标对比报告与 M5.3 完整评测/成本账本报告
-├── tests/                           # 59 项 pytest 单元测试、零耦合红线、防串库隔离与工作台集成测试
+├── tests/                           # 60 项 pytest 单元测试、零耦合红线、防串库隔离与工作台集成测试
 ├── Dockerfile & docker-compose.yml  # 一键容器化部署
 └── pyproject.toml / requirements.txt
 ```
@@ -228,7 +228,7 @@ python -m src.cli ask "2026Q3营业收入排名前三的是哪几家公司？" -
 python -m src.cli ask "Self-RAG 论文提出了哪些 reflection tokens？" --domain papers
 python -m src.cli chat --domain papers
 
-# 运行全量单元测试与架构解耦红线测试（59 项）
+# 运行全量单元测试与架构解耦红线测试（60 项）
 pytest tests/ -v
 
 # 评测题库防泄题门禁审计
