@@ -464,6 +464,63 @@ def extract_pdf_pages(
     return _extract_text_only_pages(path)
 
 
+_NUMERIC_CELL_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?)"
+    r"(?:\s*(?:%|％|ms|s|MB|GB|KB|M|B|K|元|万元|亿元|件|台|个|项|次|倍))?(?![A-Za-z0-9_])"
+)
+
+
+def _page_has_borderless_table_signal(
+    page_full_text: str,
+    text_blocks: Optional[Sequence[Tuple[float, float, float, float, str]]] = None,
+) -> bool:
+    """判断页面是否具有无框线数据表特征（按原文行或视觉 y 坐标同行聚类，连续 >=3 行含 >=2 个数值列）。"""
+    lines_to_check: List[str] = []
+    if page_full_text and page_full_text.strip():
+        lines_to_check.extend(page_full_text.splitlines())
+
+    # 若提供了带坐标的 text_blocks，将单行高度 block 内按列换行的单元格展平并按相近 y 坐标聚合视觉同行
+    if text_blocks:
+        grouped_rows: List[Tuple[float, List[Tuple[float, str]]]] = []
+        for x0, y0, _x1, y1, txt in text_blocks:
+            if not txt:
+                continue
+            # 单行高度块（多列同行被 PyMuPDF 用 \n 拼接在同一 block 内）展平为单行
+            if (y1 - y0) <= 26.0:
+                row_str = re.sub(r"\s*\n\s*", "  ", txt).strip()
+            else:
+                row_str = txt.splitlines()[0].strip()
+            if not row_str or len(row_str) > 180:
+                continue
+            if (y1 - y0) <= 26.0:
+                lines_to_check.append(row_str)
+            placed = False
+            for row_y, cells in grouped_rows:
+                if abs(y0 - row_y) <= 5.0:
+                    cells.append((x0, row_str))
+                    placed = True
+                    break
+            if not placed:
+                grouped_rows.append((y0, [(x0, row_str)]))
+        for _ry, cells in grouped_rows:
+            if len(cells) >= 2:
+                cells.sort(key=lambda c: c[0])
+                lines_to_check.append("  ".join(c[1] for c in cells))
+
+    numeric_rows = 0
+    seen_lines: set[str] = set()
+    for raw_line in lines_to_check:
+        line = raw_line.strip()
+        if not line or len(line) > 180 or line in seen_lines:
+            continue
+        seen_lines.add(line)
+        if len(_NUMERIC_CELL_TOKEN_RE.findall(line)) >= 2:
+            numeric_rows += 1
+            if numeric_rows >= 3:
+                return True
+    return False
+
+
 def _extract_pdf_pages_inproc(
     pdf_path: Path,
     doc_label: str = "",
@@ -527,8 +584,11 @@ def _extract_pdf_pages_inproc(
                         vertical_strategy="lines", horizontal_strategy="lines"
                     )
                     found_tables = list(finder.tables) if finder else []
-                # 核心前 8 页若 lines 策略未检出表格，回退默认策略兜底无框线表
-                if not found_tables and page_num <= 8:
+                has_borderless_sig = _page_has_borderless_table_signal(
+                    page_full_text, text_blocks
+                )
+                # 自适应无框线抽表：前 8 页或 max_table_pages 内检测到多列数字表信号时回退默认策略
+                if not found_tables and (page_num <= 8 or has_borderless_sig):
                     finder = page.find_tables()
                     found_tables = list(finder.tables) if finder else []
             except Exception:

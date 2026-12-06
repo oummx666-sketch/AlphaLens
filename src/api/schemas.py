@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000, description="用户提问")
     session_id: Optional[str] = Field(default=None, description="可选会话 ID，用于多轮对话")
-    domain: str = Field(default="finance", min_length=1, max_length=40, description="领域插件名称")
+    domain: str = Field(default="general", min_length=1, max_length=40, description="领域插件名称")
     mode: Optional[Literal["dense", "bm25", "hybrid", "hybrid_rerank"]] = Field(
         default=None, description="检索模式（省略时遵循 USE_RERANK_DEFAULT 配置）"
     )

@@ -9,11 +9,12 @@
 ## 核心工程能力
 
 - **底座与多领域插件彻底解耦 + 同库强隔离**：
-  - `DomainPlugin` 契约收敛在 `src/core/domain.py`，由 `src/domains/registry.py` 动态注册装配，`src/core/` 与 `src/api/` 零领域字段硬编码（由 `tests/test_m51_hardening.py` 静态红线单测同时锁死金融与学术论文零耦合）；
-  - **已实盘落地双垂直领域插件**：
-    - `src/domains/finance/`：金融词典、动态财报元数据、多期财务指标抽取（溯源+勾稽）、巨潮抓取器、只读 `query_financial_sql`（白名单 `financial_metrics`）及动态挂载 `/api/finance/metrics`；
-    - `src/domains/papers/`：通用学术词典、实验表保真规则、论文元数据与 `academic_papers` 结构化抽取（关键实验指标原文数值回溯防幻觉）、公开 arXiv API 抓取器、只读 `query_papers_sql`（白名单 `academic_papers`）及动态挂载 `/api/papers`；
-  - **多领域 `domain` 防串库强隔离**：非 `general` 插件下 `rag_search` 强制绑定 `domain` 过滤（即使业务过滤零命中触发 `filter_fallback` 放宽，也只放宽业务键、严守 `domain` 边界），`list_documents` 与 `/api/documents?domain=` 严格按领域隔离；前端切换顶部知识库即可同步切换检索域、快捷示例与结构化看板。
+  - `DomainPlugin` 契约收敛在 `src/core/domain.py`，由 `src/domains/registry.py` 动态注册装配，`src/core/` 与 `src/api/` 零领域字段硬编码（由 `tests/test_m51_hardening.py` 静态红线单测同时锁死 `src/core/` 与 `src/api/` 零金融与学术论文耦合）；
+  - **开箱即用通用工作台（`general`）+ 双垂直领域插件**：
+    - `GeneralPlugin`（`src/core/domain.py`）：自适应无框线抽表（前 45 页按视觉同行多列数字信号自动兜底）、自动文档画像落表 `doc_summaries`（标题/文档类型/实体/表格数/摘要）、内置只读 SQL `query_general_docs_sql` 与通用 AST 计算器及 `/api/general/summaries`；
+    - `src/domains/finance/`：金融词典、动态财报元数据、多期财务指标抽取（溯源+勾稽）、巨潮抓取器、只读 `query_financial_sql`（复用 `src/core/storage/readonly_sql.py`）及动态挂载 `/api/finance/metrics`；
+    - `src/domains/papers/`：通用学术词典、实验表保真规则、单一真相源权威元数据（`enrich_doc_metadata`）、`academic_papers` 结构化抽取（关键实验指标原文数值回溯防幻觉）、公开 arXiv API 抓取器、只读 `query_papers_sql` 及动态挂载 `/api/papers`；
+  - **工作区级强隔离与文档生命周期闭环**：入库幂等升级为 `(domain, sha256)` 支持同文档跨领域独立入库；提供 `DELETE /api/documents/{doc_id}` 与 `cli delete <doc_id>` 级联清理业务表、Qdrant、SQLite 与 BM25；前端切域自动清空当前会话、同步历史会话工作区与三领域结构化看板（`finance` / `papers` / `general`），SSE 并行工具调用透传唯一 `tool_call_id`。
 - **高鲁棒 PDF 表格保真解析与原子化异步入库**：
   - 表格 `bbox` 正文防重、跨页续表表头继承、错位标点数字还原、**分层解析加速**（短文档全页抽表，超大年报前 45 页精细抽表 + 尾页全量高速文本入库）；
   - **子进程崩溃隔离 + 跨平台低优先级/限核配置**（`ALPHALENS_PARSE_LOW_PRIORITY` / `ALPHALENS_PARSE_CPU_MASK`），隔离 PyMuPDF 底层 C 段错误；
@@ -178,7 +179,7 @@ AlphaLens/
 ├── web/                             # 原生轻量单页前端（支持切库联动、多期财务/论文双看板与异步上传）
 ├── eval_data/                       # 独立抽取金标、V2 无泄题检索消融集（60题）与端到端盲测集（42题）
 ├── eval_reports/                    # M5.2 抽取金标对比报告与 M5.3 完整评测/成本账本报告
-├── tests/                           # 54 项 pytest 单元测试、零耦合红线、防串库隔离与 API 集成测试
+├── tests/                           # 59 项 pytest 单元测试、零耦合红线、防串库隔离与工作台集成测试
 ├── Dockerfile & docker-compose.yml  # 一键容器化部署
 └── pyproject.toml / requirements.txt
 ```
@@ -227,7 +228,7 @@ python -m src.cli ask "2026Q3营业收入排名前三的是哪几家公司？" -
 python -m src.cli ask "Self-RAG 论文提出了哪些 reflection tokens？" --domain papers
 python -m src.cli chat --domain papers
 
-# 运行全量单元测试与架构解耦红线测试（54 项）
+# 运行全量单元测试与架构解耦红线测试（59 项）
 pytest tests/ -v
 
 # 评测题库防泄题门禁审计

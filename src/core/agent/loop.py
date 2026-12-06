@@ -304,6 +304,7 @@ class AgentEngine:
                     yield {
                         "event": "tool_start",
                         "step": step_idx,
+                        "tool_call_id": tc.id,
                         "tool_name": tc.name,
                         "arguments": parsed_args,
                     }
@@ -342,6 +343,7 @@ class AgentEngine:
                     yield {
                         "event": "tool_end",
                         "step": step_idx,
+                        "tool_call_id": tc.id,
                         "tool_name": tc.name,
                         "ok": step_obj.ok,
                         "latency_ms": t_ms,

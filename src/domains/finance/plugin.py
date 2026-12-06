@@ -231,3 +231,13 @@ class FinancePlugin(DomainPlugin):
             llm_client=llm_client,
             skip_structured=skip_structured,
         )
+
+    def on_document_deleted(
+        self, doc_id: str, sqlite_store: SQLiteStore
+    ) -> None:
+        ensure_finance_schema(sqlite_store)
+        with sqlite_store.lock:
+            sqlite_store.conn.execute(
+                "DELETE FROM financial_metrics WHERE source_doc_id = ?", (doc_id,)
+            )
+            sqlite_store.conn.commit()

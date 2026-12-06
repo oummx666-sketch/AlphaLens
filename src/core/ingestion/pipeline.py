@@ -42,9 +42,10 @@ def compute_file_sha256(file_path: Path) -> str:
     return h.hexdigest()
 
 
-def make_doc_id(source_path: Path) -> str:
+def make_doc_id(source_path: Path, domain: Optional[str] = None) -> str:
     resolved = str(source_path.resolve()).lower()
-    return "doc_" + hashlib.sha1(resolved.encode("utf-8")).hexdigest()[:16]
+    key = f"{domain.strip().lower()}:{resolved}" if domain else resolved
+    return "doc_" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
 
 
 class IngestionPipeline:
@@ -79,10 +80,16 @@ class IngestionPipeline:
 
         sha256 = await asyncio.to_thread(compute_file_sha256, path)
         source_str = str(path)
-        doc_id = make_doc_id(path)
+        domain_name = self.plugin.name
+        doc_id = make_doc_id(path, domain=domain_name)
 
-        existing_by_source = self.sqlite_store.get_document_by_source(source_str)
-        existing_by_hash = self.sqlite_store.get_document_by_sha256(sha256)
+        # (domain, sha256) 与 (domain, source_path) 域级幂等：同 PDF 迁域重传不跨领域静默跳过
+        existing_by_source = self.sqlite_store.get_document_by_source(
+            source_str, domain=domain_name
+        )
+        existing_by_hash = self.sqlite_store.get_document_by_sha256(
+            sha256, domain=domain_name
+        )
 
         if not force:
             if (
@@ -130,10 +137,17 @@ class IngestionPipeline:
             True,
         )
 
-        # 2. 插件提取文档级元数据，并同步更新标签
-        doc_meta = self.plugin.extract_doc_metadata(path, pages)
+        # 2. 单一真相源：插件在切块与写 Qdrant 前一次性定稿权威元数据与 doc_label
+        raw_meta = self.plugin.extract_doc_metadata(path, pages)
+        doc_meta = await self.plugin.enrich_doc_metadata(
+            path,
+            pages,
+            raw_meta,
+            llm_client=None if skip_structured else self.llm_client,
+        )
         doc_meta["domain"] = self.plugin.name
         doc_label = self.plugin.format_doc_label(path, doc_meta)
+        doc_meta["doc_label"] = doc_label
         for p in pages:
             for tbl in p.tables:
                 tbl.doc_label = doc_label
@@ -159,8 +173,9 @@ class IngestionPipeline:
                     f"向量条数 ({len(vectors)}) 与可检索块条数 ({len(searchable)}) 不一致"
                 )
 
-        # 5. 若是更新/强制重入库，清理旧数据
+        # 5. 若是更新/强制重入库，清理旧分块、旧向量及旧领域业务表记录
         if is_update or force:
+            self.plugin.on_document_deleted(doc_id, self.sqlite_store)
             self.sqlite_store.delete_document_chunks(doc_id)
             await asyncio.to_thread(self.vector_store.delete_by_doc_id, doc_id)
 

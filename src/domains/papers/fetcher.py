@@ -26,6 +26,16 @@ class PaperFetchResult:
     message: str = ""
 
 
+def _is_valid_pdf_file(path: Path) -> bool:
+    try:
+        if not path.is_file() or path.stat().st_size <= 2048:
+            return False
+        with open(path, "rb") as f:
+            return f.read(4) == b"%PDF"
+    except OSError:
+        return False
+
+
 def _sanitize_slug(title: str, max_len: int = 48) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9\u4e00-\u9fff]+", "_", (title or "").strip())
     cleaned = cleaned.strip("_")
@@ -119,10 +129,10 @@ def fetch_arxiv_papers(
             slug = _sanitize_slug(title)
             dest = out_dir / f"{aid}_{slug}.pdf"
 
-            # 若目录中已有同 arXiv ID 的合法 PDF，直接幂等跳过
+            # 若目录中已有同 arXiv ID 的合法 PDF（>2KB 且具备 %PDF 魔数），直接幂等跳过
             existing_matches = sorted(out_dir.glob(f"{aid}*.pdf"))
             existing_valid = next(
-                (p for p in existing_matches if p.stat().st_size > 2048), None
+                (p for p in existing_matches if _is_valid_pdf_file(p)), None
             )
             if existing_valid is not None:
                 results.append(

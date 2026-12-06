@@ -160,18 +160,34 @@ class SQLiteStore:
             ).fetchone()
             return self._row_to_doc(row) if row else None
 
-    def get_document_by_sha256(self, sha256: str) -> Optional[Dict[str, Any]]:
+    def get_document_by_sha256(
+        self, sha256: str, domain: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
         with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM documents WHERE sha256 = ?", (sha256,)
-            ).fetchone()
+            if domain:
+                row = self._conn.execute(
+                    "SELECT * FROM documents WHERE sha256 = ? AND domain = ?",
+                    (sha256, domain),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT * FROM documents WHERE sha256 = ?", (sha256,)
+                ).fetchone()
             return self._row_to_doc(row) if row else None
 
-    def get_document_by_source(self, source_path: str) -> Optional[Dict[str, Any]]:
+    def get_document_by_source(
+        self, source_path: str, domain: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
         with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM documents WHERE source_path = ?", (source_path,)
-            ).fetchone()
+            if domain:
+                row = self._conn.execute(
+                    "SELECT * FROM documents WHERE source_path = ? AND domain = ?",
+                    (source_path, domain),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT * FROM documents WHERE source_path = ?", (source_path,)
+                ).fetchone()
             return self._row_to_doc(row) if row else None
 
     def upsert_document(
@@ -237,6 +253,14 @@ class SQLiteStore:
             cur = self._conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
             self._conn.commit()
             return cur.rowcount
+
+    def delete_document(self, doc_id: str) -> bool:
+        """原子删除文档及其全部 chunks（领域业务表与 Qdrant 向量由调用方配合清理）。"""
+        with self._lock:
+            self._conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
+            cur = self._conn.execute("DELETE FROM documents WHERE doc_id = ?", (doc_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
 
     def insert_chunks(self, chunks: List[Dict[str, Any]]) -> None:
         with self._lock:
@@ -475,11 +499,19 @@ class SQLiteStore:
             ).fetchone()
             return dict(row) if row else None
 
-    def list_sessions(self, limit: int = 50) -> List[Dict[str, Any]]:
+    def list_sessions(
+        self, limit: int = 50, domain: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?", (limit,)
-            ).fetchall()
+            if domain:
+                rows = self._conn.execute(
+                    "SELECT * FROM sessions WHERE domain = ? ORDER BY updated_at DESC LIMIT ?",
+                    (domain, limit),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?", (limit,)
+                ).fetchall()
             return [dict(r) for r in rows]
 
     def update_session_summary(

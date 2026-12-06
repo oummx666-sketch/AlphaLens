@@ -263,9 +263,15 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
 
     # ---------- 2. 会话列表与多轮消息历史 ----------
     @app.get("/api/sessions")
-    async def list_sessions(limit: int = Query(default=30, ge=1, le=200)) -> Dict[str, Any]:
+    async def list_sessions(
+        limit: int = Query(default=30, ge=1, le=200),
+        domain: Optional[str] = Query(default=None, description="可选按领域工作区过滤会话"),
+    ) -> Dict[str, Any]:
         c = _ctx()
-        return {"sessions": c.sqlite_store.list_sessions(limit=limit)}
+        dom = (domain or "").strip().lower() or None
+        if dom == "all":
+            dom = None
+        return {"sessions": c.sqlite_store.list_sessions(limit=limit, domain=dom)}
 
     @app.get("/api/sessions/{session_id}/messages")
     async def get_session_messages(session_id: str) -> Dict[str, Any]:
@@ -280,7 +286,7 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     @app.get("/api/documents")
     async def list_documents(
         include_failed: bool = Query(default=False, description="是否包含失败或入库中文档"),
-        domain: Optional[str] = Query(default=None, description="可选按领域过滤，如 finance / papers"),
+        domain: Optional[str] = Query(default=None, description="可选按领域插件名称过滤"),
     ) -> Dict[str, Any]:
         c = _ctx()
         dom = (domain or "").strip().lower() or None
@@ -288,6 +294,20 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             dom = None
         docs = c.sqlite_store.list_documents(only_indexed=not include_failed, domain=dom)
         return {"total": len(docs), "domain": dom or "all", "documents": docs}
+
+    @app.delete("/api/documents/{doc_id}")
+    async def delete_document(doc_id: str) -> Dict[str, Any]:
+        """显式删除文档：级联清理领域业务表、Qdrant 向量点、SQLite 文档/分块与内存 BM25 索引。"""
+        c = _ctx()
+        deleted = await c.delete_document(doc_id)
+        if deleted is None:
+            raise HTTPException(status_code=404, detail=f"文档不存在: {doc_id}")
+        return {
+            "ok": True,
+            "doc_id": doc_id,
+            "domain": deleted["domain"],
+            "file_name": deleted["file_name"],
+        }
 
     async def _run_ingest_pipeline(
         c: AppContainer,
@@ -334,7 +354,7 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     @app.post("/api/documents/upload", response_model=UploadResponse)
     async def upload_document(
         file: UploadFile = File(...),
-        domain: str = Form(default="finance"),
+        domain: str = Form(default="general"),
         force: bool = Form(default=False),
         skip_structured: bool = Form(default=False),
     ) -> UploadResponse:
@@ -359,7 +379,7 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     @app.post("/api/documents/upload_async", status_code=202, response_model=AsyncUploadResponse)
     async def upload_document_async(
         file: UploadFile = File(...),
-        domain: str = Form(default="finance"),
+        domain: str = Form(default="general"),
         force: bool = Form(default=False),
         skip_structured: bool = Form(default=False),
     ) -> AsyncUploadResponse:

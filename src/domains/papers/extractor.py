@@ -143,24 +143,44 @@ def _page_full_text(page: ParsedPage) -> str:
     return "\n".join(parts)
 
 
+_METRIC_UNIT_HINT_RE = re.compile(
+    r"(?:%|％|×|\bx\b|times|ms|\bs\b|sec|gb|mb|tb|kb|bleu|rouge|f1|em|acc|ppl|auc|rmse|mae|ndcg|mrr|map|hit@)",
+    re.IGNORECASE,
+)
+
+
+def _metric_matches_page_text(
+    val_str: str,
+    target_vals: List[float],
+    page_text: str,
+    page_nums: List[float],
+    *,
+    strict_small_int: bool = False,
+) -> bool:
+    if not target_vals:
+        return False
+    has_unit_or_decimal = ("." in val_str) or bool(_METRIC_UNIT_HINT_RE.search(val_str))
+    for tv in target_vals:
+        # 跨页回溯时拦截容易与页码/引用编号 [1]~[100] 撞车的孤立无单位小整数
+        if strict_small_int and not has_unit_or_decimal and float(tv).is_integer() and abs(tv) <= 100:
+            return False
+        tol = max(0.02, abs(tv) * 0.005)
+        if not any(abs(ev - tv) <= tol for ev in page_nums):
+            return False
+    return True
+
+
 def verify_key_metrics_against_pages(
     metrics: Sequence[PaperMetricItem],
     pages: Sequence[ParsedPage],
 ) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """对 LLM 抽取的关键实验指标执行原文数值回溯校验，拦截幻觉数字并修正页码。"""
-    page_nums_map: Dict[int, List[float]] = {
-        int(p.page_num): _extract_numbers_from_text(_page_full_text(p))
-        for p in pages
+    """对 LLM 抽取的关键实验指标执行原文数值回溯校验，拦截幻觉数字与孤立小整数撞车并修正页码。"""
+    page_text_map: Dict[int, str] = {
+        int(p.page_num): _page_full_text(p) for p in pages
     }
-
-    def _vals_exist_in(target_vals: List[float], pool: List[float]) -> bool:
-        if not target_vals:
-            return False
-        for tv in target_vals:
-            tol = max(0.02, abs(tv) * 0.005)
-            if not any(abs(ev - tv) <= tol for ev in pool):
-                return False
-        return True
+    page_nums_map: Dict[int, List[float]] = {
+        pnum: _extract_numbers_from_text(txt) for pnum, txt in page_text_map.items()
+    }
 
     verified_items: List[Dict[str, Any]] = []
     audit_flags: List[str] = []
@@ -171,7 +191,6 @@ def verify_key_metrics_against_pages(
             continue
         target_vals = _extract_numbers_from_text(val_str)
         if not target_vals:
-            # 非纯数值型定性指标（如 "+3x speedup" 无数字罕见），保守标记但不误杀
             audit_flags.append(f"non_numeric_metric:{item.metric_name}")
             verified_items.append(
                 {
@@ -187,12 +206,24 @@ def verify_key_metrics_against_pages(
         claimed_page = item.source_page
         matched_page: Optional[int] = None
         if claimed_page and claimed_page in page_nums_map:
-            if _vals_exist_in(target_vals, page_nums_map[claimed_page]):
+            if _metric_matches_page_text(
+                val_str,
+                target_vals,
+                page_text_map[claimed_page],
+                page_nums_map[claimed_page],
+                strict_small_int=False,
+            ):
                 matched_page = claimed_page
 
         if matched_page is None:
             for pnum, pool in sorted(page_nums_map.items()):
-                if _vals_exist_in(target_vals, pool):
+                if _metric_matches_page_text(
+                    val_str,
+                    target_vals,
+                    page_text_map[pnum],
+                    pool,
+                    strict_small_int=True,
+                ):
                     matched_page = pnum
                     if claimed_page and claimed_page != pnum:
                         audit_flags.append(
@@ -388,16 +419,16 @@ async def extract_and_save_paper_record(
             parsed, _resp = await llm_client.structured_output(
                 messages, StructuredPaperSummary, temperature=0.0, max_tokens=1600
             )
-            if parsed.title and len(parsed.title.strip()) >= 4:
+            # 单一真相源：title/authors/year/venue 已由 enrich_doc_metadata 在切块与写向量前定稿，
+            # 仅在权威元数据缺失时才以 LLM 结果补空，严禁二次篡改导致 documents/Qdrant 与业务表割裂
+            if (not title or title == doc_id) and parsed.title and len(parsed.title.strip()) >= 4:
                 title = parsed.title.strip()
-            if parsed.authors and len(parsed.authors.strip()) >= 2:
+            if not authors and parsed.authors and len(parsed.authors.strip()) >= 2:
                 authors = parsed.authors.strip()
-            if parsed.year and 1990 <= int(parsed.year) <= 2030:
+            if year is None and parsed.year and 1990 <= int(parsed.year) <= 2030:
                 year = int(parsed.year)
-            if parsed.venue and parsed.venue.strip():
-                # 若规则仅识别为 arXiv 而 LLM 从正文识别出顶会，采用顶会
-                if not venue or venue in ("arXiv", "Preprint"):
-                    venue = parsed.venue.strip()
+            if (not venue or venue == "Preprint") and parsed.venue and parsed.venue.strip():
+                venue = parsed.venue.strip()
             if parsed.research_problem.strip():
                 research_problem = parsed.research_problem.strip()
             if parsed.core_method.strip():
@@ -433,6 +464,7 @@ async def extract_and_save_paper_record(
         extraction_source=extraction_source,
     )
 
+    true_verified_count = sum(1 for m in key_metrics if m.get("verified") is True)
     return {
         "status": "saved",
         "doc_id": doc_id,
@@ -442,7 +474,8 @@ async def extract_and_save_paper_record(
         "venue": venue,
         "arxiv_id": arxiv_id,
         "datasets_count": len(datasets),
-        "verified_metrics_count": len(key_metrics),
+        "verified_metrics_count": true_verified_count,
+        "total_metrics_count": len(key_metrics),
         "audit_flags": audit_flags,
         "extraction_source": extraction_source,
     }

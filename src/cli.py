@@ -102,6 +102,12 @@ async def _cmd_ingest(args: argparse.Namespace) -> None:
                         f" ({res.plugin_result['extraction_source']})"
                         f" 营收={m.get('revenue_yi')}亿 净利={m.get('net_profit_yi')}亿"
                     )
+                elif "doc_type" in res.plugin_result:
+                    extra = (
+                        f" | [{res.plugin_result.get('doc_type')}]"
+                        f" 表={res.plugin_result.get('table_count', 0)}"
+                        f" {str(res.plugin_result.get('title') or '')[:48]}"
+                    )
                 elif "title" in res.plugin_result:
                     extra = (
                         f" | {res.plugin_result.get('year') or '-'} {res.plugin_result.get('venue') or '-'}"
@@ -563,6 +569,40 @@ def _cmd_fetch_papers(args: argparse.Namespace) -> None:
         )
 
 
+def _cmd_delete(args: argparse.Namespace) -> None:
+    """按 doc_id 级联删除文档（领域业务表 -> Qdrant 向量点 -> SQLite 文档与分块）。"""
+    settings = get_settings()
+    settings.ensure_dirs()
+    sqlite_store = SQLiteStore(settings.sqlite_path)
+    vector_store = QdrantVectorStore(
+        path=settings.qdrant_path,
+        collection_name=settings.qdrant_collection,
+        vector_dim=settings.embedding_dim,
+    )
+    try:
+        doc = sqlite_store.get_document_by_id(args.doc_id)
+        if not doc:
+            print(f"[错误] 未找到文档: {args.doc_id}", flush=True)
+            raise SystemExit(1)
+        dom = str(doc.get("domain") or "general")
+        try:
+            plugin = _build_plugin(dom)
+            plugin.on_document_deleted(args.doc_id, sqlite_store)
+        except Exception:
+            pass
+        vector_store.delete_by_doc_id(args.doc_id)
+        sqlite_store.delete_document(args.doc_id)
+        st = sqlite_store.get_stats()
+        print(
+            f"[已删除] {args.doc_id} ({dom} | {doc['file_name']}) | "
+            f"剩余文档={st['documents']} SQLite可检索块={st['searchable_chunks']} Qdrant点数={vector_store.count()}",
+            flush=True,
+        )
+    finally:
+        vector_store.close()
+        sqlite_store.close()
+
+
 def _cmd_doctor(args: argparse.Namespace) -> None:
     """SQLite 与 Qdrant 一致性对账诊断；带 --fix 时自动补齐缺失或漂移的向量点。"""
     settings = get_settings()
@@ -741,6 +781,9 @@ def main() -> None:
 
     sub.add_parser("stats", help="查看文档、分块、Qdrant 与财务表统计")
 
+    p_del = sub.add_parser("delete", help="按 doc_id 级联删除文档、领域表记录与 Qdrant 向量")
+    p_del.add_argument("doc_id", help="要删除的文档 doc_id")
+
     p_doc = sub.add_parser("doctor", help="核对 SQLite 与 Qdrant 数据一致性并支持自动修复")
     p_doc.add_argument("--fix", action="store_true", help="自动为不一致文档重新补写缺失向量点")
 
@@ -820,6 +863,8 @@ def main() -> None:
         asyncio.run(_cmd_refresh_metrics(args))
     elif args.command == "stats":
         _cmd_stats(args)
+    elif args.command == "delete":
+        _cmd_delete(args)
     elif args.command == "doctor":
         _cmd_doctor(args)
     elif args.command == "search":

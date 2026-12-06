@@ -215,13 +215,19 @@ function renderWelcomeCard(domainName) {
   }
 }
 
-function onDomainChanged() {
+function onDomainChanged(options = {}) {
+  const { resetSession = false } = options;
   const activeDomain = $("#domainSelect").value;
   if ($("#uploadDomain") && Array.from($("#uploadDomain").options).some((o) => o.value === activeDomain)) {
     $("#uploadDomain").value = activeDomain;
   }
-  if ($("#boardViewSelect") && (activeDomain === "finance" || activeDomain === "papers")) {
+  if ($("#boardViewSelect") && Array.from($("#boardViewSelect").options).some((o) => o.value === activeDomain)) {
     $("#boardViewSelect").value = activeDomain;
+  }
+  if (resetSession) {
+    state.sessionId = null;
+    $("#chatMessages").innerHTML = "";
+    loadSessions();
   }
   renderWelcomeCard(activeDomain);
 }
@@ -292,15 +298,29 @@ async function loadHealth() {
 
 async function loadSessions() {
   try {
-    const res = await fetch("/api/sessions?limit=30");
+    const activeDomain = ($("#domainSelect") && $("#domainSelect").value) || "";
+    const res = await fetch("/api/sessions?limit=40");
     const data = await res.json();
     const list = $("#sessionList");
     list.innerHTML = "";
-    for (const s of data.sessions || []) {
+    const sessions = data.sessions || [];
+    // 当前工作区会话置顶高亮，其他领域会话仍可点击且带清晰领域徽标
+    sessions.sort((a, b) => {
+      const aMatch = a.domain === activeDomain ? 1 : 0;
+      const bMatch = b.domain === activeDomain ? 1 : 0;
+      if (aMatch !== bMatch) return bMatch - aMatch;
+      return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+    });
+    for (const s of sessions) {
       const div = document.createElement("div");
+      const dom = s.domain || "general";
+      const isSameDomain = !activeDomain || dom === activeDomain;
       div.className = "session-item" + (s.session_id === state.sessionId ? " active" : "");
-      div.textContent = s.title || s.session_id;
-      div.title = `${s.session_id} (${s.updated_at})`;
+      if (!isSameDomain) {
+        div.style.opacity = "0.62";
+      }
+      div.innerHTML = `<span class="pill pill-blue" style="margin-right:5px;font-size:10px;padding:1px 5px;">${escHtml(dom)}</span><span>${escHtml(s.title || s.session_id)}</span>`;
+      div.title = `[${dom}] ${s.session_id} (${s.updated_at})`;
       div.onclick = () => openSession(s.session_id);
       list.appendChild(div);
     }
@@ -312,10 +332,17 @@ async function loadSessions() {
 async function openSession(sessionId) {
   state.sessionId = sessionId;
   switchTab("chat");
-  loadSessions();
   const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages`);
   if (!res.ok) return;
   const data = await res.json();
+  // Domain = 工作区强绑定：打开历史会话自动切回该会话所属领域
+  const sessDomain = data.session && data.session.domain;
+  if (sessDomain && $("#domainSelect") && Array.from($("#domainSelect").options).some((o) => o.value === sessDomain)) {
+    $("#domainSelect").value = sessDomain;
+    $("#domainSelect").dataset.userSelected = "1";
+    onDomainChanged({ resetSession: false });
+  }
+  loadSessions();
   const box = $("#chatMessages");
   box.innerHTML = "";
   for (const m of data.messages || []) {
@@ -448,7 +475,7 @@ async function sendQuestion(question) {
       } else if (evName === "tool_start") {
         card.traceBox.classList.remove("hidden");
         stepCount++;
-        const toolKey = `${payload.step}_${payload.tool_name}`;
+        const toolKey = payload.tool_call_id || `${payload.step}_${payload.tool_name}_${stepCount}`;
         pendingToolArgs.set(toolKey, payload.arguments || {});
         const pending = document.createElement("div");
         pending.className = "step-item";
@@ -456,10 +483,14 @@ async function sendQuestion(question) {
         pending.innerHTML = `<span class="pill pill-blue">Step ${payload.step}</span> <span class="pill pill-amber">RUN</span> <strong>${escHtml(payload.tool_name)}</strong> <span>${escHtml(JSON.stringify(payload.arguments || {}).slice(0, 180))}</span>`;
         card.traceSteps.appendChild(pending);
       } else if (evName === "tool_end") {
-        const toolKey = `${payload.step}_${payload.tool_name}`;
-        const pending = card.traceSteps.querySelector(
-          `[data-pending-tool="${toolKey}"]`
-        );
+        const toolKey = payload.tool_call_id || `${payload.step}_${payload.tool_name}`;
+        let pending = null;
+        for (const el of card.traceSteps.querySelectorAll("[data-pending-tool]")) {
+          if (el.dataset.pendingTool === toolKey) {
+            pending = el;
+            break;
+          }
+        }
         if (pending) pending.remove();
         const savedArgs = pendingToolArgs.get(toolKey) || {};
         pendingToolArgs.delete(toolKey);
@@ -593,17 +624,61 @@ async function loadPapersBoard() {
   }
 }
 
+async function loadGeneralBoard() {
+  const note = $("#generalBoardNote");
+  const tbody = $("#generalTable tbody");
+  try {
+    const res = await fetch("/api/general/summaries");
+    if (!res.ok) {
+      note.textContent = "暂无通用文档画像数据";
+      tbody.innerHTML = "";
+      return;
+    }
+    const data = await res.json();
+    const items = data.items || [];
+    note.textContent = `共 ${data.total ?? items.length} 份通用画像文档`;
+    tbody.innerHTML = items
+      .map((g) => {
+        const ents = Array.isArray(g.key_entities) ? g.key_entities.join("、") : "";
+        return `
+          <tr>
+            <td><span class="pill pill-blue">${escHtml(g.doc_type || "通用文档")}</span></td>
+            <td style="white-space:normal;max-width:260px;"><strong>${escHtml(g.title || g.doc_id)}</strong></td>
+            <td style="white-space:normal;max-width:200px;">${escHtml(ents || "—")}</td>
+            <td class="num">${g.page_count ?? 0}</td>
+            <td class="num">${g.table_count ?? 0}</td>
+            <td style="white-space:normal;max-width:340px;">${escHtml((g.summary || "—").slice(0, 180))}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  } catch (e) {
+    note.textContent = `加载失败：${e.message}`;
+  }
+}
+
 async function loadBoard() {
   const view = ($("#boardViewSelect") && $("#boardViewSelect").value) || "finance";
   const isPapers = view === "papers";
-  $("#financeBoardView").classList.toggle("hidden", isPapers);
+  const isGeneral = view === "general";
+  const isFinance = !isPapers && !isGeneral;
+  $("#financeBoardView").classList.toggle("hidden", !isFinance);
   $("#papersBoardView").classList.toggle("hidden", !isPapers);
-  $("#periodFilterWrap").classList.toggle("hidden", isPapers);
-  $("#metricSelectWrap").classList.toggle("hidden", isPapers);
+  if ($("#generalBoardView")) {
+    $("#generalBoardView").classList.toggle("hidden", !isGeneral);
+  }
+  $("#periodFilterWrap").classList.toggle("hidden", !isFinance);
+  $("#metricSelectWrap").classList.toggle("hidden", !isFinance);
   if (isPapers) {
     $("#boardHeading").textContent = "学术论文结构化总览";
     $("#boardSubtitle").textContent = "只读 academic_papers 表 · 原文回溯核验 · 跨论文方法与实验指标总览";
     await loadPapersBoard();
+    return;
+  }
+  if (isGeneral) {
+    $("#boardHeading").textContent = "通用文档画像索引";
+    $("#boardSubtitle").textContent = "只读 doc_summaries 表 · 自动文档类型识别、表格统计与关键实体索引";
+    await loadGeneralBoard();
     return;
   }
   $("#boardHeading").textContent = "多期财务对比看板";
@@ -711,6 +786,25 @@ function renderMetricsTable() {
     .join("");
 }
 
+async function deleteDocumentById(docId, label) {
+  if (!window.confirm(`确认删除文档「${label}」？将同步清理其向量、分块与结构化表记录。`)) {
+    return;
+  }
+  try {
+    const res = await fetch(`/api/documents/${encodeURIComponent(docId)}`, { method: "DELETE" });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      window.alert(`删除失败：${err.detail || res.status}`);
+      return;
+    }
+    loadPlugins();
+    loadDocuments();
+    loadHealth();
+  } catch (e) {
+    window.alert(`删除异常：${e.message}`);
+  }
+}
+
 /* ---------- 文档知识库与上传入库 ---------- */
 async function loadDocuments() {
   const dom = ($("#docsDomainFilter") && $("#docsDomainFilter").value) || "all";
@@ -722,11 +816,12 @@ async function loadDocuments() {
   tbody.innerHTML = (data.documents || [])
     .map((d) => {
       const m = d.metadata || {};
-      const keyId = m.stock_code || (m.arxiv_id ? `arXiv:${m.arxiv_id}` : m.venue || "—");
+      const label = m.doc_label || d.file_name;
+      const keyId = m.stock_code || (m.arxiv_id ? `arXiv:${m.arxiv_id}` : m.doc_type || m.venue || "—");
       const timeTag = m.period || (m.year ? String(m.year) : "—");
       return `
         <tr>
-          <td><strong>${escHtml(m.doc_label || d.file_name)}</strong><div style="font-size:11px;color:#64748b;">${escHtml(d.file_name)}</div></td>
+          <td><strong>${escHtml(label)}</strong><div style="font-size:11px;color:#64748b;">${escHtml(d.file_name)}</div></td>
           <td><span class="pill pill-blue">${escHtml(d.domain)}</span></td>
           <td>${escHtml(keyId)}</td>
           <td>${escHtml(timeTag)}</td>
@@ -734,10 +829,16 @@ async function loadDocuments() {
           <td class="num">${d.chunk_count}</td>
           <td style="font-family:var(--font-mono);font-size:11px;color:#94a3b8;">${escHtml((d.sha256 || "").slice(0, 12))}</td>
           <td style="font-size:11.5px;color:#94a3b8;">${escHtml((d.updated_at || "").replace("T", " "))}</td>
+          <td><button class="ghost-btn doc-del-btn" data-doc-id="${escHtml(d.doc_id)}" data-doc-label="${escHtml(label)}" style="color:#f87171;padding:2px 8px;font-size:11.5px;">删除</button></td>
         </tr>
       `;
     })
     .join("");
+  tbody.querySelectorAll(".doc-del-btn").forEach((btn) =>
+    btn.addEventListener("click", () =>
+      deleteDocumentById(btn.dataset.docId, btn.dataset.docLabel || btn.dataset.docId)
+    )
+  );
 }
 
 async function handleFileUpload(file) {
@@ -858,7 +959,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   $("#domainSelect").addEventListener("change", () => {
     $("#domainSelect").dataset.userSelected = "1";
-    onDomainChanged();
+    onDomainChanged({ resetSession: true });
   });
   $("#uploadDomain").addEventListener("change", () => {
     $("#uploadDomain").dataset.userSelected = "1";

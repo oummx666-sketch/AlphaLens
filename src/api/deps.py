@@ -108,7 +108,7 @@ class AppContainer:
         return self.plugins[key]
 
     def build_agent(
-        self, domain: str = "finance", mode: Optional[str] = None
+        self, domain: str = "general", mode: Optional[str] = None
     ) -> AgentEngine:
         plugin = self.get_plugin(domain)
         effective_mode = (
@@ -137,7 +137,7 @@ class AppContainer:
             bg_tasks=self.bg_tasks,
         )
 
-    def build_pipeline(self, domain: str = "finance") -> IngestionPipeline:
+    def build_pipeline(self, domain: str = "general") -> IngestionPipeline:
         plugin = self.get_plugin(domain)
         return IngestionPipeline(
             sqlite_store=self.sqlite_store,
@@ -146,6 +146,21 @@ class AppContainer:
             plugin=plugin,
             llm_client=self.llm_client if self.settings.deepseek_api_key else None,
         )
+
+    async def delete_document(self, doc_id: str) -> Optional[Dict[str, Any]]:
+        """完整生命周期清理：领域业务表 -> Qdrant 向量点 -> SQLite 文档/分块 -> 内存 BM25。"""
+        async with self.ingest_lock:
+            doc = self.sqlite_store.get_document_by_id(doc_id)
+            if not doc:
+                return None
+            dom = str(doc.get("domain") or "general")
+            plugin = self.plugins.get(dom)
+            if plugin is not None:
+                plugin.on_document_deleted(doc_id, self.sqlite_store)
+            await asyncio.to_thread(self.vector_store.delete_by_doc_id, doc_id)
+            self.sqlite_store.delete_document(doc_id)
+            await asyncio.to_thread(self.retriever.bm25_index.remove_doc, doc_id)
+            return doc
 
     async def close(self) -> None:
         pending = list(self.bg_tasks)

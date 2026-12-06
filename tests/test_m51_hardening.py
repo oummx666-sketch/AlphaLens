@@ -63,9 +63,10 @@ def _make_sample_pdf(path: Path, text: str) -> Path:
 
 
 def test_core_has_zero_domain_coupling():
-    """静态架构红线：src/core/ 绝不允许反向导入 src.domains 或硬编码任何垂直领域表/字段。"""
+    """静态架构红线：src/core/ 与 src/api/ 绝不允许硬编码垂直领域表/字段或反向依赖具体插件。"""
     core_dir = PROJECT_ROOT / "src" / "core"
-    forbidden_tokens = (
+    api_dir = PROJECT_ROOT / "src" / "api"
+    core_forbidden = (
         "src.domains",
         "financial_metrics",
         "stock_code",
@@ -76,8 +77,25 @@ def test_core_has_zero_domain_coupling():
     )
     for py_file in core_dir.rglob("*.py"):
         content = py_file.read_text(encoding="utf-8")
-        for token in forbidden_tokens:
+        for token in core_forbidden:
             assert token not in content, f"核心底座违规出现领域耦合 '{token}': {py_file}"
+
+    api_forbidden = (
+        "financial_metrics",
+        "stock_code",
+        "academic_papers",
+        "arxiv_id",
+        "FinancePlugin",
+        "PapersPlugin",
+        '"finance"',
+        "'finance'",
+        '"papers"',
+        "'papers'",
+    )
+    for py_file in api_dir.rglob("*.py"):
+        content = py_file.read_text(encoding="utf-8")
+        for token in api_forbidden:
+            assert token not in content, f"API 层违规出现领域硬编码 '{token}': {py_file}"
 
 
 def test_custom_second_domain_plugin_mounts_without_touching_core_or_api(tmp_path: Path):

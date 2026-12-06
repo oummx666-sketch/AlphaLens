@@ -115,6 +115,7 @@
               <select id="boardViewSelect">
                 <option value="finance" selected>多期财务指标 (finance)</option>
                 <option value="papers">学术论文结构化总览 (papers)</option>
+                <option value="general">通用文档画像索引 (general)</option>
               </select>
             </label>
             <label class="select-wrap" id="periodFilterWrap">
@@ -201,6 +202,29 @@
             </div>
           </div>
         </div>
+        <div class="panel-scroll hidden" id="generalBoardView">
+          <div class="card">
+            <div class="card-header">
+              <h3>通用文档结构化画像（doc_summaries）</h3>
+              <span id="generalBoardNote" class="badge-muted"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="generalTable">
+                <thead>
+                  <tr>
+                    <th>文档类型</th>
+                    <th>文档标题</th>
+                    <th>核心实体/关键词</th>
+                    <th class="num">页数</th>
+                    <th class="num">表格数</th>
+                    <th>文档摘要</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- 3. 文档库与拖拽上传入库 -->
@@ -261,6 +285,7 @@
                     <th class="num">分块数</th>
                     <th>SHA-256</th>
                     <th>更新时间</th>
+                    <th>操作</th>
                   </tr>
                 </thead>
                 <tbody></tbody>

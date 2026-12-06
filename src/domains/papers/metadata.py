@@ -172,11 +172,13 @@ _VENUE_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
 )
 
 _SKIP_TOP_LINE_RE = re.compile(
-    r"^(?:arXiv:\S+|Published\s+as\s+a\s+conference|Preprint\.?|Under\s+review|"
-    r"Proceedings\s+of|To\s+appear\s+in|Accepted\s+(?:at|to|by)|"
-    r"Copyright|©|\d{1,2}\s+[A-Z][a-z]{2,8}\s+20\d{2}|"
+    r"^(?:arXiv\s*:\S+|Published\s+as\s+a\s+conference|Preprint\b|Under\s+review\b|"
+    r"Proceedings\s+of\b|To\s+appear\s+in\b|Accepted\s+(?:at|to|by)\b|"
+    r"Copyright\b|©|Provided\s+proper\s+attribution\b|"
+    r"reproduce\s+the\s+tables\s+and\s+figures\b|scholarly\s+works\.?$|"
+    r"\d{1,2}\s+[A-Z][a-z]{2,8}\s+20\d{2}\b|"
     r"\[(?:cs|stat|math|physics|q-bio|q-fin|econ)\.[A-Z]{2}\]|"
-    r"https?://\S+|www\.\S+|Page\s+\d+)$",
+    r"https?://\S+|www\.\S+|Page\s+\d+\b)",
     re.IGNORECASE,
 )
 
@@ -188,11 +190,113 @@ _AFFILIATION_HINT_RE = re.compile(
     re.IGNORECASE,
 )
 
-_AUTHOR_LINE_RE = re.compile(
-    r"^[A-Z][a-zA-Z\.\-']+(?:\s+[A-Z][a-zA-Z\.\-']+){1,3}"
-    r"(?:\s*[\*†‡§∗\d,\s]+(?:[A-Z][a-zA-Z\.\-']+(?:\s+[A-Z][a-zA-Z\.\-']+){1,3}))*"
-    r"[\*†‡§∗\d,\s]*$"
+_AUTHOR_FOOTNOTE_MARK_RE = re.compile(r"[\*∗†‡§⋆♠♥♣]|(?<=[A-Za-z])[1-9](?:[,∗\*†‡§\s]|$)")
+
+_TITLE_CONTINUATION_TAIL_RE = re.compile(
+    r"(?:[:：\-–—]|(?:\b(?:for|to|of|in|on|with|via|and|or|the|a|an|by|from|into|through|without|using|towards)))$",
+    re.IGNORECASE,
 )
+
+_KEEP_HYPHEN_PREFIXES = frozenset(
+    {
+        "self",
+        "low",
+        "high",
+        "zero",
+        "few",
+        "one",
+        "multi",
+        "pre",
+        "post",
+        "non",
+        "semi",
+        "cross",
+        "end",
+        "query",
+        "knowledge",
+        "retrieval",
+        "open",
+        "long",
+        "short",
+        "real",
+        "fine",
+        "large",
+        "small",
+        "in",
+        "out",
+        "co",
+        "re",
+        "auto",
+        "meta",
+        "bio",
+        "sub",
+        "super",
+    }
+)
+
+
+def _is_all_caps_phrase(line: str) -> bool:
+    letters = [ch for ch in line if ch.isalpha()]
+    return len(letters) >= 4 and all(ch.isupper() for ch in letters)
+
+
+def _looks_like_author_line(line: str) -> bool:
+    """判断一行是否为作者列表（排除全大写标题续行）。"""
+    s = line.strip()
+    if not s or _is_all_caps_phrase(s):
+        return False
+    if ":" in s or "：" in s:
+        return False
+    if _AUTHOR_FOOTNOTE_MARK_RE.search(s):
+        # 含作者上标符号/数字脚注，且以姓名开头
+        if re.match(r"^[A-Z][a-zA-Z\.\-']+\s+[A-Z]", s):
+            return True
+    # 逗号分隔的多个 Title Case 人名（如 "Patrick Lewis, Ethan Perez"）
+    if "," in s:
+        parts = [p.strip(" ,;.*∗†‡§⋆0123456789") for p in s.split(",") if p.strip()]
+        name_like = sum(
+            1
+            for p in parts
+            if 2 <= len(p.split()) <= 4
+            and all(w[0].isupper() and not w.isupper() for w in p.split() if w[0].isalpha())
+        )
+        if name_like >= 2:
+            return True
+    # 单行纯英文作者名（2~3 个 Title Case 词，且不含常见标题介词/名词后缀）
+    words = s.split()
+    if 2 <= len(words) <= 3 and all(
+        re.fullmatch(r"[A-Z][a-z\-']+\.?", w) for w in words
+    ):
+        # 排除明显属于标题的常见学术名词
+        non_name = {
+            "Tasks", "Models", "Model", "Learning", "Attention", "Generation",
+            "Retrieval", "Adaptation", "Recognition", "Summarization", "Labels",
+            "Scale", "Need", "Words", "Approach", "Framework", "System", "Analysis",
+        }
+        if not any(w in non_name for w in words):
+            return True
+    return False
+
+
+def _join_title_lines(lines: List[str]) -> str:
+    """智能拼接多行论文标题，自动还原 PDF 跨行连字符断字（如 LAN- + GUAGE -> LANGUAGE）。"""
+    if not lines:
+        return ""
+    out = lines[0].strip()
+    for nxt_raw in lines[1:]:
+        nxt = nxt_raw.strip()
+        if not nxt:
+            continue
+        m_hyph = re.search(r"([A-Za-z]+)-$", out)
+        if m_hyph and re.match(r"^[A-Za-z]", nxt):
+            prefix_word = m_hyph.group(1)
+            if prefix_word.lower() in _KEEP_HYPHEN_PREFIXES:
+                out = out + nxt
+            else:
+                out = out[:-1] + nxt
+        else:
+            out = out + " " + nxt
+    return re.sub(r"\s+", " ", out).strip(" -:|")
 
 
 def _extract_arxiv_id(file_name: str, head_text: str) -> str:
@@ -307,18 +411,18 @@ def _extract_title_and_authors(
         if _AFFILIATION_HINT_RE.search(ln):
             author_start_idx = idx
             break
-        if title_lines and _AUTHOR_LINE_RE.match(ln) and ("," in ln or len(ln.split()) <= 6):
-            # 若已经拿到标题且本行明显像作者姓名列表，停止标题拼接
-            if ":" not in ln and not ln.lower().startswith(("for ", "with ", "via ", "in ", "on ", "of ", "and ", "using ", "towards ")):
+        if title_lines:
+            prev_continues = bool(_TITLE_CONTINUATION_TAIL_RE.search(title_lines[-1]))
+            if not prev_continues and _looks_like_author_line(ln):
                 author_start_idx = idx
                 break
-        if title_lines and len(" ".join(title_lines)) >= 95:
-            author_start_idx = idx
-            break
+            if len(_join_title_lines(title_lines)) >= 140 and not prev_continues:
+                author_start_idx = idx
+                break
         title_lines.append(ln)
         author_start_idx = idx + 1
 
-    title = re.sub(r"\s+", " ", " ".join(title_lines)).strip(" -:|")
+    title = _join_title_lines(title_lines)
     if len(title) < 4:
         stem = Path(file_name).stem
         title = re.sub(r"^\d{4}\.\d{4,5}(?:v\d+)?[_\-\s]*", "", stem).replace("_", " ").strip() or stem
@@ -333,7 +437,7 @@ def _extract_title_and_authors(
         if "@" in ln or "http" in ln.lower():
             continue
         # 清洗脚注编号与星号
-        cleaned_ln = re.sub(r"[\*†‡§∗]+", "", ln)
+        cleaned_ln = re.sub(r"[\*†‡§∗⋆♠♥♣]+", "", ln)
         cleaned_ln = re.sub(r"(?<=[A-Za-z\u4e00-\u9fff])\d+(?:,\d+)*", "", cleaned_ln)
         cleaned_ln = re.sub(r"\s+", " ", cleaned_ln).strip(" ,;.")
         if not cleaned_ln or len(cleaned_ln) > 120:
