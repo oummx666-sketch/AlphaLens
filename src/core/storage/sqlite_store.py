@@ -118,6 +118,7 @@ class SQLiteStore:
                     total_tokens INTEGER NOT NULL DEFAULT 0,
                     status TEXT NOT NULL DEFAULT 'ok',
                     error_message TEXT,
+                    grounding_json TEXT NOT NULL DEFAULT '{}',
                     created_at TEXT NOT NULL
                 );
 
@@ -135,6 +136,9 @@ class SQLiteStore:
             )
             # 平滑迁移老库：补齐新增列（若已存在则忽略）
             self._ensure_column("traces", "ttft_ms", "REAL NOT NULL DEFAULT 0.0")
+            self._ensure_column(
+                "traces", "grounding_json", "TEXT NOT NULL DEFAULT '{}'"
+            )
             self._ensure_column(
                 "sessions", "summary_msg_count", "INTEGER NOT NULL DEFAULT 0"
             )
@@ -558,6 +562,7 @@ class SQLiteStore:
         total_tokens: int,
         status: str = "ok",
         error_message: Optional[str] = None,
+        grounding: Optional[Dict[str, Any]] = None,
     ) -> None:
         with self._lock:
             self._conn.execute(
@@ -565,8 +570,8 @@ class SQLiteStore:
                 INSERT OR REPLACE INTO traces (
                     trace_id, session_id, question, rewritten_query, tool_steps_json,
                     total_latency_ms, ttft_ms, prompt_tokens, completion_tokens, total_tokens,
-                    status, error_message, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    status, error_message, grounding_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     trace_id,
@@ -581,6 +586,7 @@ class SQLiteStore:
                     int(total_tokens),
                     status,
                     error_message,
+                    json.dumps(grounding or {}, ensure_ascii=False),
                     _utc_now(),
                 ),
             )
@@ -595,6 +601,7 @@ class SQLiteStore:
             for r in rows:
                 d = dict(r)
                 d["tool_steps"] = json.loads(d.pop("tool_steps_json", "[]") or "[]")
+                d["grounding"] = json.loads(d.pop("grounding_json", "{}") or "{}")
                 results.append(d)
             return results
 

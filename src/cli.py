@@ -29,7 +29,10 @@ from src.domains.finance import FinancePlugin
 from src.domains.finance.fetcher import fetch_cninfo_reports
 from src.domains.registry import create_plugin, list_plugin_names
 from src.eval import (
+    evaluate_extraction_against_gold,
+    load_predicted_metrics_from_db,
     render_eval_markdown,
+    render_extraction_eval_markdown,
     run_agent_benchmark,
     run_retrieval_ablation,
 )
@@ -211,12 +214,25 @@ async def _cmd_refresh_metrics(args: argparse.Namespace) -> None:
         if settings.deepseek_api_key and not args.skip_structured
         else None
     )
-    pdfs = _collect_pdfs(Path(args.path), args.limit)
-    print(f"[AlphaLens] 刷新财务指标: {len(pdfs)} 份 PDF", flush=True)
+    if getattr(args, "from_db", False) or not args.path:
+        pdfs = [
+            Path(d["source_path"])
+            for d in sqlite_store.list_documents()
+            if Path(d["source_path"]).exists()
+        ]
+        if args.limit and args.limit > 0:
+            pdfs = pdfs[: args.limit]
+    else:
+        pdfs = _collect_pdfs(Path(args.path), args.limit)
+    print(f"[AlphaLens] 刷新财务指标: {len(pdfs)} 份 PDF (max_pages={args.max_pages})", flush=True)
     try:
         for idx, pdf in enumerate(pdfs, 1):
             pages = extract_pdf_pages(
-                pdf, doc_label=pdf.stem, table_rules=plugin.get_table_rules()
+                pdf,
+                doc_label=pdf.stem,
+                table_rules=plugin.get_table_rules(),
+                max_table_pages=args.max_pages,
+                isolate_crash=True,
             )
             meta = plugin.extract_doc_metadata(pdf, pages)
             existing = sqlite_store.get_document_by_source(str(pdf.resolve()))
@@ -351,6 +367,13 @@ async def _run_single_ask(
                 f"Tokens={u['total_tokens']} (in={u['prompt_tokens']}, out={u['completion_tokens']})",
                 flush=True,
             )
+            g = res.get("grounding") or {}
+            if g.get("total_numbers", 0) > 0:
+                print(
+                    f"[数字核验] 总业务数值={g['total_numbers']} | 有依据={g['grounded_numbers']} | "
+                    f"无依据率={g['unsupported_rate'] * 100:.1f}% | 存疑={g.get('unsupported_numbers', [])}",
+                    flush=True,
+                )
     return final_sid
 
 
@@ -562,6 +585,43 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
         sqlite_store.close()
 
 
+def _cmd_eval_extraction(args: argparse.Namespace) -> None:
+    import json
+
+    settings = get_settings()
+    settings.ensure_dirs()
+    gold_path = Path(args.gold_file)
+    if not gold_path.exists():
+        raise FileNotFoundError(f"金标文件不存在: {gold_path}")
+
+    gold_records = json.loads(gold_path.read_text(encoding="utf-8"))
+    baseline_report = None
+    if args.baseline_json:
+        baseline_report = json.loads(
+            Path(args.baseline_json).read_text(encoding="utf-8")
+        )
+
+    sqlite_store = SQLiteStore(settings.sqlite_path)
+    try:
+        predicted = load_predicted_metrics_from_db(sqlite_store)
+    finally:
+        sqlite_store.close()
+
+    report = evaluate_extraction_against_gold(gold_records, predicted)
+    md = render_extraction_eval_markdown(report, baseline_report=baseline_report)
+
+    out_md = Path(args.output_md)
+    out_md.parent.mkdir(parents=True, exist_ok=True)
+    out_md.write_text(md, encoding="utf-8")
+
+    out_json = Path(args.output_json) if args.output_json else out_md.with_suffix(".json")
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_json.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    print(f"[Eval-Extraction] 报告已写入: {out_md} / {out_json}", flush=True)
+    print(md, flush=True)
+
+
 def main() -> None:
     ensure_utf8_stdout()
     parser = argparse.ArgumentParser(description="AlphaLens CLI")
@@ -577,7 +637,9 @@ def main() -> None:
     p_ing.add_argument("--skip-structured", action="store_true", help="跳过 LLM 结构化兜底")
 
     p_ref = sub.add_parser("refresh-metrics", help="仅刷新多期财务指标表（不重算向量）")
-    p_ref.add_argument("path", help="PDF 文件或目录路径")
+    p_ref.add_argument("path", nargs="?", default=None, help="PDF 文件或目录路径（可省略并配 --from-db）")
+    p_ref.add_argument("--from-db", action="store_true", help="直接从 SQLite 已入库文档列表刷新")
+    p_ref.add_argument("--max-pages", type=int, default=35, help="最多扫描并精细抽表的页数（默认 35）")
     p_ref.add_argument("--limit", type=int, default=None)
     p_ref.add_argument("--skip-structured", action="store_true")
 
@@ -630,6 +692,12 @@ def main() -> None:
     p_eval.add_argument("--top-k", type=int, default=5)
     p_eval.add_argument("--output-md", default="eval_reports/m4_eval_report.md")
 
+    p_ex = sub.add_parser("eval-extraction", help="按独立金标评测 financial_metrics 字段级准确率")
+    p_ex.add_argument("--gold-file", required=True, help="独立金标 JSON 路径")
+    p_ex.add_argument("--baseline-json", default=None, help="可选基线评测 JSON（用于 Before vs After 对比）")
+    p_ex.add_argument("--output-md", default="eval_reports/m52_extraction_eval.md")
+    p_ex.add_argument("--output-json", default=None)
+
     args = parser.parse_args()
     if args.command == "ingest":
         asyncio.run(_cmd_ingest(args))
@@ -653,6 +721,8 @@ def main() -> None:
         _cmd_fetch(args)
     elif args.command == "eval":
         asyncio.run(_cmd_eval(args))
+    elif args.command == "eval-extraction":
+        _cmd_eval_extraction(args)
 
 
 if __name__ == "__main__":

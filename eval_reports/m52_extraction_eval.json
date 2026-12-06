@@ -1,0 +1,68 @@
+{
+  "total_docs": 30,
+  "covered_docs": 30,
+  "total_fields": 210,
+  "matched_fields": 209,
+  "field_accuracy_pct": 99.52,
+  "non_null_gold_fields": 209,
+  "non_null_recalled_fields": 208,
+  "non_null_recall_pct": 99.52,
+  "by_field": {
+    "revenue_yi": {
+      "matched": 30,
+      "total": 30,
+      "accuracy_pct": 100.0,
+      "non_null_recall_pct": 100.0
+    },
+    "net_profit_yi": {
+      "matched": 30,
+      "total": 30,
+      "accuracy_pct": 100.0,
+      "non_null_recall_pct": 100.0
+    },
+    "deducted_profit_yi": {
+      "matched": 30,
+      "total": 30,
+      "accuracy_pct": 100.0,
+      "non_null_recall_pct": 100.0
+    },
+    "cashflow_yi": {
+      "matched": 30,
+      "total": 30,
+      "accuracy_pct": 100.0,
+      "non_null_recall_pct": 100.0
+    },
+    "total_assets_yi": {
+      "matched": 29,
+      "total": 30,
+      "accuracy_pct": 96.67,
+      "non_null_recall_pct": 96.67
+    },
+    "roe": {
+      "matched": 30,
+      "total": 30,
+      "accuracy_pct": 100.0,
+      "non_null_recall_pct": 100.0
+    },
+    "eps": {
+      "matched": 30,
+      "total": 30,
+      "accuracy_pct": 100.0,
+      "non_null_recall_pct": 100.0
+    }
+  },
+  "error_breakdown": {
+    "value_mismatch": 1
+  },
+  "mismatches": [
+    {
+      "stock_code": "300750",
+      "period": "2026Q3",
+      "company_name": "宁德时代",
+      "field": "total_assets_yi",
+      "gold": 11831.74,
+      "predicted": 9748.28,
+      "error_type": "value_mismatch"
+    }
+  ]
+}

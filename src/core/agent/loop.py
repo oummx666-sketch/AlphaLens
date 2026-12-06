@@ -12,6 +12,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Set
 from src.core.llm import LLMClient, LLMResponse, TokenUsage
 from src.core.storage import SQLiteStore
 
+from .grounding import verify_answer_grounding
 from .memory import ConversationMemory
 from .tools import ToolRegistry
 
@@ -47,6 +48,7 @@ class AgentResult:
     usage: TokenUsage = field(default_factory=TokenUsage)
     latency_ms: float = 0.0
     ttft_ms: float = 0.0
+    grounding: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -60,6 +62,7 @@ class AgentResult:
             "usage": asdict(self.usage),
             "latency_ms": self.latency_ms,
             "ttft_ms": self.ttft_ms,
+            "grounding": self.grounding,
         }
 
 
@@ -178,6 +181,7 @@ class AgentEngine:
         total_usage = TokenUsage()
         tool_steps: List[ToolStep] = []
         sources_map: Dict[str, Dict[str, Any]] = {}
+        evidence_texts: List[str] = [question.strip()]
         ttft_ms: Optional[float] = None
 
         yield {"event": "trace_start", "trace_id": trace_id, "session_id": sid}
@@ -202,9 +206,12 @@ class AgentEngine:
             messages: List[Dict[str, Any]] = [
                 {"role": "system", "content": self._compose_system_prompt(mem_ctx.summary)}
             ]
+            if mem_ctx.summary.strip():
+                evidence_texts.append(mem_ctx.summary.strip())
             for m in mem_ctx.recent_messages:
                 if m["role"] in ("user", "assistant"):
                     messages.append({"role": m["role"], "content": str(m["content"])})
+                    evidence_texts.append(str(m["content"]))
 
             user_content = question.strip()
             if rewritten_query != user_content:
@@ -311,6 +318,7 @@ class AgentEngine:
                 exec_results = await asyncio.gather(*exec_tasks)
 
                 for tc, (res_dict, t_ms) in zip(resp.tool_calls, exec_results):
+                    evidence_texts.append(json.dumps(res_dict, ensure_ascii=False))
                     try:
                         parsed_args = tc.parsed_arguments()
                     except Exception:
@@ -381,8 +389,11 @@ class AgentEngine:
             total_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             recorded_ttft = ttft_ms if ttft_ms is not None else total_latency_ms
             sources_list = list(sources_map.values())
+            grounding_dict = verify_answer_grounding(
+                final_answer, evidence_texts
+            ).to_dict()
 
-            # 4. 持久化多轮会话与全链路 Trace（含真实 TTFT）
+            # 4. 持久化多轮会话与全链路 Trace（含真实 TTFT 与答案级数字核验）
             self.sqlite_store.append_message(sid, "user", question.strip())
             self.sqlite_store.append_message(
                 sid,
@@ -403,6 +414,7 @@ class AgentEngine:
                 completion_tokens=total_usage.completion_tokens,
                 total_tokens=total_usage.total_tokens,
                 status="ok",
+                grounding=grounding_dict,
             )
 
             result = AgentResult(
@@ -416,6 +428,7 @@ class AgentEngine:
                 usage=total_usage,
                 latency_ms=total_latency_ms,
                 ttft_ms=recorded_ttft,
+                grounding=grounding_dict,
             )
             yield {"event": "done", "result": result.to_dict()}
 
@@ -464,4 +477,5 @@ class AgentEngine:
             usage=TokenUsage(**final_dict["usage"]),
             latency_ms=final_dict["latency_ms"],
             ttft_ms=float(final_dict.get("ttft_ms", 0.0)),
+            grounding=dict(final_dict.get("grounding") or {}),
         )

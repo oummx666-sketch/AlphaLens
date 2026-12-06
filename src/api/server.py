@@ -176,6 +176,16 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         )
         p_tokens = sum(int(t["prompt_tokens"]) for t in traces)
         c_tokens = sum(int(t["completion_tokens"]) for t in traces)
+        grounding_rates = [
+            float((t.get("grounding") or {}).get("unsupported_rate", 0.0))
+            for t in ok_traces
+            if int((t.get("grounding") or {}).get("total_numbers", 0)) > 0
+        ]
+        avg_unsupported_rate = (
+            round(sum(grounding_rates) / len(grounding_rates), 4)
+            if grounding_rates
+            else 0.0
+        )
         return {
             "documents": st["documents"],
             "total_chunks": st["total_chunks"],
@@ -191,6 +201,7 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             "p95_latency_ms": p95_ms,
             "avg_ttft_ms": avg_ttft,
             "p95_ttft_ms": p95_ttft,
+            "avg_unsupported_number_rate": avg_unsupported_rate,
             "prompt_tokens": p_tokens,
             "completion_tokens": c_tokens,
             "total_tokens": p_tokens + c_tokens,

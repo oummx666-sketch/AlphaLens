@@ -192,8 +192,14 @@ async def test_llm_fallback_fills_missing_fields_and_respects_gate(tmp_path: Pat
 
     store = SQLiteStore(tmp_path / "fin.db")
     try:
-        # 规则抽不到任何表格时自动走 LLM 兜底
-        pages = [ParsedPage(page_num=1, raw_text="营业收入 100 亿元，亏损 25.5 亿元", clean_text="")]
+        # 规则抽不到任何表格时自动走 LLM 兜底（原文包含真实数字以通过原文回溯校验，越界 roe 仍应被门控拦截）
+        pages = [
+            ParsedPage(
+                page_num=1,
+                raw_text="营业收入 100 亿元，归母净利润亏损 25.5 亿元，经营活动现金流量净额 12.34 亿元，总资产 5000 亿元，基本每股收益 -0.85 元/股",
+                clean_text="",
+            )
+        ]
         res = await extract_and_save_financial_metrics(
             doc_id="doc_1",
             pages=pages,

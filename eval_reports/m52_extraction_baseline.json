@@ -1,0 +1,242 @@
+{
+  "total_docs": 30,
+  "covered_docs": 29,
+  "total_fields": 210,
+  "matched_fields": 184,
+  "field_accuracy_pct": 87.62,
+  "non_null_gold_fields": 209,
+  "non_null_recalled_fields": 183,
+  "non_null_recall_pct": 87.56,
+  "by_field": {
+    "revenue_yi": {
+      "matched": 28,
+      "total": 30,
+      "accuracy_pct": 93.33,
+      "non_null_recall_pct": 93.33
+    },
+    "net_profit_yi": {
+      "matched": 28,
+      "total": 30,
+      "accuracy_pct": 93.33,
+      "non_null_recall_pct": 93.33
+    },
+    "deducted_profit_yi": {
+      "matched": 26,
+      "total": 30,
+      "accuracy_pct": 86.67,
+      "non_null_recall_pct": 86.21
+    },
+    "cashflow_yi": {
+      "matched": 26,
+      "total": 30,
+      "accuracy_pct": 86.67,
+      "non_null_recall_pct": 86.67
+    },
+    "total_assets_yi": {
+      "matched": 27,
+      "total": 30,
+      "accuracy_pct": 90.0,
+      "non_null_recall_pct": 90.0
+    },
+    "roe": {
+      "matched": 25,
+      "total": 30,
+      "accuracy_pct": 83.33,
+      "non_null_recall_pct": 83.33
+    },
+    "eps": {
+      "matched": 24,
+      "total": 30,
+      "accuracy_pct": 80.0,
+      "non_null_recall_pct": 80.0
+    }
+  },
+  "error_breakdown": {
+    "missing_field": 13,
+    "value_mismatch": 5,
+    "sign_error": 1,
+    "missing_row": 1
+  },
+  "mismatches": [
+    {
+      "stock_code": "000333",
+      "period": "2025A",
+      "company_name": "美的集团",
+      "field": "deducted_profit_yi",
+      "gold": 412.67,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "000333",
+      "period": "2025A",
+      "company_name": "美的集团",
+      "field": "cashflow_yi",
+      "gold": 533.46,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "000333",
+      "period": "2025A",
+      "company_name": "美的集团",
+      "field": "total_assets_yi",
+      "gold": 6087.92,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "000333",
+      "period": "2025A",
+      "company_name": "美的集团",
+      "field": "roe",
+      "gold": 19.7,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "000333",
+      "period": "2025A",
+      "company_name": "美的集团",
+      "field": "eps",
+      "gold": 5.8,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "300750",
+      "period": "2026Q3",
+      "company_name": "宁德时代",
+      "field": "total_assets_yi",
+      "gold": 11831.74,
+      "predicted": 9748.28,
+      "error_type": "value_mismatch"
+    },
+    {
+      "stock_code": "600030",
+      "period": "2025A",
+      "company_name": "中信证券",
+      "field": "deducted_profit_yi",
+      "gold": 303.03,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "600030",
+      "period": "2025A",
+      "company_name": "中信证券",
+      "field": "cashflow_yi",
+      "gold": 741.04,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "600030",
+      "period": "2025A",
+      "company_name": "中信证券",
+      "field": "roe",
+      "gold": 10.59,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "600030",
+      "period": "2025A",
+      "company_name": "中信证券",
+      "field": "eps",
+      "gold": 1.96,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "600030",
+      "period": "2026Q3",
+      "company_name": "中信证券",
+      "field": "eps",
+      "gold": 2.01,
+      "predicted": -25.0,
+      "error_type": "sign_error"
+    },
+    {
+      "stock_code": "601012",
+      "period": "2025A",
+      "company_name": "隆基绿能",
+      "field": "*",
+      "gold": "ROW_EXISTS",
+      "predicted": null,
+      "error_type": "missing_row"
+    },
+    {
+      "stock_code": "601012",
+      "period": "2026Q3",
+      "company_name": "隆基绿能",
+      "field": "deducted_profit_yi",
+      "gold": -55.33,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "601012",
+      "period": "2026Q3",
+      "company_name": "隆基绿能",
+      "field": "cashflow_yi",
+      "gold": -34.67,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "601012",
+      "period": "2026Q3",
+      "company_name": "隆基绿能",
+      "field": "roe",
+      "gold": -9.33,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "601012",
+      "period": "2026Q3",
+      "company_name": "隆基绿能",
+      "field": "eps",
+      "gold": -0.62,
+      "predicted": null,
+      "error_type": "missing_field"
+    },
+    {
+      "stock_code": "601398",
+      "period": "2026Q3",
+      "company_name": "工商银行",
+      "field": "revenue_yi",
+      "gold": 6671.37,
+      "predicted": 2209.74,
+      "error_type": "value_mismatch"
+    },
+    {
+      "stock_code": "601398",
+      "period": "2026Q3",
+      "company_name": "工商银行",
+      "field": "net_profit_yi",
+      "gold": 2856.4,
+      "predicted": 1119.58,
+      "error_type": "value_mismatch"
+    },
+    {
+      "stock_code": "601398",
+      "period": "2026Q3",
+      "company_name": "工商银行",
+      "field": "roe",
+      "gold": 9.33,
+      "predicted": 10.75,
+      "error_type": "value_mismatch"
+    },
+    {
+      "stock_code": "601398",
+      "period": "2026Q3",
+      "company_name": "工商银行",
+      "field": "eps",
+      "gold": 0.78,
+      "predicted": 0.3,
+      "error_type": "value_mismatch"
+    }
+  ]
+}

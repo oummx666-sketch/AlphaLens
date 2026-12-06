@@ -1,0 +1,482 @@
+[
+  {
+    "stock_code": "000001",
+    "period": "2026Q3",
+    "company_name": "平安银行",
+    "file_name": "000001_2026-10-24.pdf",
+    "source_page": 3,
+    "metrics": {
+      "revenue_yi": 1031.00,
+      "net_profit_yi": 391.86,
+      "deducted_profit_yi": 391.24,
+      "cashflow_yi": 2832.21,
+      "total_assets_yi": 59523.54,
+      "roe": 8.07,
+      "eps": 1.94
+    }
+  },
+  {
+    "stock_code": "000002",
+    "period": "2025A",
+    "company_name": "万科A",
+    "file_name": "000002_2026-04-01_annual.pdf",
+    "source_page": 10,
+    "metrics": {
+      "revenue_yi": 2334.33,
+      "net_profit_yi": -885.56,
+      "deducted_profit_yi": -859.17,
+      "cashflow_yi": -9.88,
+      "total_assets_yi": 10206.23,
+      "roe": -55.42,
+      "eps": -7.4453
+    }
+  },
+  {
+    "stock_code": "000002",
+    "period": "2026Q3",
+    "company_name": "万科A",
+    "file_name": "000002_2026-10-30.pdf",
+    "source_page": 2,
+    "metrics": {
+      "revenue_yi": 1049.99,
+      "net_profit_yi": -239.44,
+      "deducted_profit_yi": -215.38,
+      "cashflow_yi": -22.22,
+      "total_assets_yi": 9328.01,
+      "roe": -22.80,
+      "eps": -2.0069
+    }
+  },
+  {
+    "stock_code": "000333",
+    "period": "2025A",
+    "company_name": "美的集团",
+    "file_name": "000333_2026-03-31_annual.pdf",
+    "source_page": 9,
+    "metrics": {
+      "revenue_yi": 4564.52,
+      "net_profit_yi": 439.45,
+      "deducted_profit_yi": 412.67,
+      "cashflow_yi": 533.46,
+      "total_assets_yi": 6087.92,
+      "roe": 19.70,
+      "eps": 5.80
+    }
+  },
+  {
+    "stock_code": "000333",
+    "period": "2026Q3",
+    "company_name": "美的集团",
+    "file_name": "000333_2026-10-30.pdf",
+    "source_page": 2,
+    "metrics": {
+      "revenue_yi": 3673.65,
+      "net_profit_yi": 413.93,
+      "deducted_profit_yi": 287.88,
+      "cashflow_yi": 401.87,
+      "total_assets_yi": 6291.11,
+      "roe": 18.06,
+      "eps": 5.54
+    }
+  },
+  {
+    "stock_code": "000568",
+    "period": "2026Q3",
+    "company_name": "泸州老窖",
+    "file_name": "000568_2026-10-30.pdf",
+    "source_page": 2,
+    "metrics": {
+      "revenue_yi": 146.68,
+      "net_profit_yi": 56.71,
+      "deducted_profit_yi": 56.21,
+      "cashflow_yi": 44.45,
+      "total_assets_yi": 593.46,
+      "roe": 11.63,
+      "eps": 3.85
+    }
+  },
+  {
+    "stock_code": "000651",
+    "period": "2026Q3",
+    "company_name": "格力电器",
+    "file_name": "000651_2026-10-27.pdf",
+    "source_page": 2,
+    "metrics": {
+      "revenue_yi": 1260.75,
+      "net_profit_yi": 172.74,
+      "deducted_profit_yi": 164.03,
+      "cashflow_yi": 240.63,
+      "total_assets_yi": 3881.74,
+      "roe": 11.43,
+      "eps": 3.09
+    }
+  },
+  {
+    "stock_code": "000858",
+    "period": "2025A",
+    "company_name": "五粮液",
+    "file_name": "000858_2026-04-30_annual.pdf",
+    "source_page": 7,
+    "metrics": {
+      "revenue_yi": 405.29,
+      "net_profit_yi": 89.54,
+      "deducted_profit_yi": 88.16,
+      "cashflow_yi": 297.06,
+      "total_assets_yi": 1899.84,
+      "roe": 6.89,
+      "eps": 2.3068
+    }
+  },
+  {
+    "stock_code": "000858",
+    "period": "2026Q3",
+    "company_name": "五粮液",
+    "file_name": "000858_2026-10-28.pdf",
+    "source_page": 1,
+    "metrics": {
+      "revenue_yi": 328.58,
+      "net_profit_yi": 97.11,
+      "deducted_profit_yi": 94.41,
+      "cashflow_yi": 0.47,
+      "total_assets_yi": 1719.60,
+      "roe": 8.09,
+      "eps": 2.5043
+    }
+  },
+  {
+    "stock_code": "002304",
+    "period": "2026Q3",
+    "company_name": "洋河股份",
+    "file_name": "002304_2026-10-30.pdf",
+    "source_page": 2,
+    "metrics": {
+      "revenue_yi": 118.22,
+      "net_profit_yi": 18.31,
+      "deducted_profit_yi": 17.98,
+      "cashflow_yi": 1.16,
+      "total_assets_yi": 555.82,
+      "roe": 3.90,
+      "eps": 1.2153
+    }
+  },
+  {
+    "stock_code": "002415",
+    "period": "2026Q3",
+    "company_name": "海康威视",
+    "file_name": "002415_2026-10-17.pdf",
+    "source_page": 1,
+    "metrics": {
+      "revenue_yi": 740.44,
+      "net_profit_yi": 129.11,
+      "deducted_profit_yi": 126.96,
+      "cashflow_yi": 72.13,
+      "total_assets_yi": 1413.91,
+      "roe": 14.99,
+      "eps": 1.409
+    }
+  },
+  {
+    "stock_code": "002594",
+    "period": "2025A",
+    "company_name": "比亚迪",
+    "file_name": "002594_2026-03-28_annual.pdf",
+    "source_page": 11,
+    "metrics": {
+      "revenue_yi": 8039.65,
+      "net_profit_yi": 326.19,
+      "deducted_profit_yi": 294.46,
+      "cashflow_yi": 591.36,
+      "total_assets_yi": 8837.30,
+      "roe": 15.31,
+      "eps": 3.58
+    }
+  },
+  {
+    "stock_code": "002594",
+    "period": "2026Q3",
+    "company_name": "比亚迪",
+    "file_name": "002594_2026-10-30.pdf",
+    "source_page": 2,
+    "metrics": {
+      "revenue_yi": 5663.04,
+      "net_profit_yi": 223.45,
+      "deducted_profit_yi": 210.04,
+      "cashflow_yi": 544.70,
+      "total_assets_yi": 9489.41,
+      "roe": 8.72,
+      "eps": 2.45
+    }
+  },
+  {
+    "stock_code": "300059",
+    "period": "2026Q3",
+    "company_name": "东方财富",
+    "file_name": "300059_2026-10-24.pdf",
+    "source_page": 1,
+    "metrics": {
+      "revenue_yi": 155.60,
+      "net_profit_yi": 119.07,
+      "deducted_profit_yi": 114.63,
+      "cashflow_yi": 222.05,
+      "total_assets_yi": 4724.54,
+      "roe": 12.28,
+      "eps": 0.753
+    }
+  },
+  {
+    "stock_code": "300750",
+    "period": "2025A",
+    "company_name": "宁德时代",
+    "file_name": "300750_2026-03-10_annual.pdf",
+    "source_page": 11,
+    "metrics": {
+      "revenue_yi": 4237.02,
+      "net_profit_yi": 722.01,
+      "deducted_profit_yi": 645.08,
+      "cashflow_yi": 1332.20,
+      "total_assets_yi": 9748.28,
+      "roe": 24.91,
+      "eps": 16.14
+    }
+  },
+  {
+    "stock_code": "300750",
+    "period": "2026Q3",
+    "company_name": "宁德时代",
+    "file_name": "300750_2026-10-21.pdf",
+    "source_page": 1,
+    "metrics": {
+      "revenue_yi": 4421.37,
+      "net_profit_yi": 645.30,
+      "deducted_profit_yi": 578.76,
+      "cashflow_yi": 616.25,
+      "total_assets_yi": 11831.74,
+      "roe": 17.64,
+      "eps": 14.13
+    }
+  },
+  {
+    "stock_code": "300760",
+    "period": "2026Q3",
+    "company_name": "迈瑞医疗",
+    "file_name": "300760_2026-10-30.pdf",
+    "source_page": 1,
+    "metrics": {
+      "revenue_yi": 270.97,
+      "net_profit_yi": 71.84,
+      "deducted_profit_yi": 72.57,
+      "cashflow_yi": 82.97,
+      "total_assets_yi": 620.12,
+      "roe": 17.80,
+      "eps": 5.9285
+    }
+  },
+  {
+    "stock_code": "600030",
+    "period": "2025A",
+    "company_name": "中信证券",
+    "file_name": "600030_2026-03-27_annual.pdf",
+    "source_page": 19,
+    "metrics": {
+      "revenue_yi": 748.54,
+      "net_profit_yi": 300.76,
+      "deducted_profit_yi": 303.03,
+      "cashflow_yi": 741.04,
+      "total_assets_yi": 20819.03,
+      "roe": 10.59,
+      "eps": 1.96
+    }
+  },
+  {
+    "stock_code": "600030",
+    "period": "2026Q3",
+    "company_name": "中信证券",
+    "file_name": "600030_2026-10-27.pdf",
+    "source_page": 3,
+    "metrics": {
+      "revenue_yi": 665.90,
+      "net_profit_yi": 310.22,
+      "deducted_profit_yi": 312.32,
+      "cashflow_yi": 1267.79,
+      "total_assets_yi": 23500.66,
+      "roe": 10.21,
+      "eps": 2.01
+    }
+  },
+  {
+    "stock_code": "600036",
+    "period": "2025A",
+    "company_name": "招商银行",
+    "file_name": "600036_2026-03-28_annual.pdf",
+    "source_page": 14,
+    "metrics": {
+      "revenue_yi": 3375.32,
+      "net_profit_yi": 1501.81,
+      "deducted_profit_yi": 1500.07,
+      "cashflow_yi": 4514.57,
+      "total_assets_yi": 130705.23,
+      "roe": 13.44,
+      "eps": 5.70
+    }
+  },
+  {
+    "stock_code": "600036",
+    "period": "2026Q3",
+    "company_name": "招商银行",
+    "file_name": "600036_2026-10-31.pdf",
+    "source_page": 2,
+    "metrics": {
+      "revenue_yi": 2648.52,
+      "net_profit_yi": 1164.76,
+      "deducted_profit_yi": 1163.48,
+      "cashflow_yi": 1461.88,
+      "total_assets_yi": 137604.56,
+      "roe": 13.49,
+      "eps": 4.57
+    }
+  },
+  {
+    "stock_code": "600276",
+    "period": "2026Q3",
+    "company_name": "恒瑞医药",
+    "file_name": "600276_2026-10-28.pdf",
+    "source_page": 1,
+    "metrics": {
+      "revenue_yi": 244.09,
+      "net_profit_yi": 69.23,
+      "deducted_profit_yi": 62.43,
+      "cashflow_yi": 78.44,
+      "total_assets_yi": 767.20,
+      "roe": 12.17,
+      "eps": 1.05
+    }
+  },
+  {
+    "stock_code": "600519",
+    "period": "2025A",
+    "company_name": "贵州茅台",
+    "file_name": "600519_2026-04-17_annual.pdf",
+    "source_page": 6,
+    "metrics": {
+      "revenue_yi": 1688.38,
+      "net_profit_yi": 823.20,
+      "deducted_profit_yi": 822.93,
+      "cashflow_yi": 615.22,
+      "total_assets_yi": 3038.35,
+      "roe": 32.53,
+      "eps": 65.66
+    }
+  },
+  {
+    "stock_code": "600519",
+    "period": "2026Q3",
+    "company_name": "贵州茅台",
+    "file_name": "600519_2026-10-31.pdf",
+    "source_page": 1,
+    "metrics": {
+      "revenue_yi": 1309.71,
+      "net_profit_yi": 644.67,
+      "deducted_profit_yi": 643.25,
+      "cashflow_yi": 840.59,
+      "total_assets_yi": 3183.05,
+      "roe": 24.47,
+      "eps": 51.53
+    }
+  },
+  {
+    "stock_code": "600887",
+    "period": "2026Q3",
+    "company_name": "伊利股份",
+    "file_name": "600887_2026-10-30.pdf",
+    "source_page": 1,
+    "metrics": {
+      "revenue_yi": 935.82,
+      "net_profit_yi": 88.04,
+      "deducted_profit_yi": 85.32,
+      "cashflow_yi": 154.41,
+      "total_assets_yi": 1570.52,
+      "roe": 15.52,
+      "eps": 1.39
+    }
+  },
+  {
+    "stock_code": "601012",
+    "period": "2025A",
+    "company_name": "隆基绿能",
+    "file_name": "601012_2026-04-29_annual.pdf",
+    "source_page": 13,
+    "metrics": {
+      "revenue_yi": 703.47,
+      "net_profit_yi": -64.20,
+      "deducted_profit_yi": -73.62,
+      "cashflow_yi": 43.59,
+      "total_assets_yi": 1538.04,
+      "roe": -11.15,
+      "eps": -0.85
+    }
+  },
+  {
+    "stock_code": "601012",
+    "period": "2026Q3",
+    "company_name": "隆基绿能",
+    "file_name": "601012_2026-10-31.pdf",
+    "source_page": 1,
+    "metrics": {
+      "revenue_yi": 438.64,
+      "net_profit_yi": -47.13,
+      "deducted_profit_yi": -55.33,
+      "cashflow_yi": -34.67,
+      "total_assets_yi": 1488.32,
+      "roe": -9.33,
+      "eps": -0.62
+    }
+  },
+  {
+    "stock_code": "601318",
+    "period": "2025A",
+    "company_name": "中国平安",
+    "file_name": "601318_2026-03-27_annual.pdf",
+    "source_page": 14,
+    "metrics": {
+      "revenue_yi": 10505.06,
+      "net_profit_yi": 1347.78,
+      "deducted_profit_yi": 1437.73,
+      "cashflow_yi": 6586.32,
+      "total_assets_yi": 138984.71,
+      "roe": 14.0,
+      "eps": 7.68
+    }
+  },
+  {
+    "stock_code": "601318",
+    "period": "2026Q3",
+    "company_name": "中国平安",
+    "file_name": "601318_2026-10-29.pdf",
+    "source_page": 4,
+    "metrics": {
+      "revenue_yi": 7281.34,
+      "net_profit_yi": 966.45,
+      "deducted_profit_yi": 915.87,
+      "cashflow_yi": 5668.72,
+      "total_assets_yi": 144553.13,
+      "roe": 9.4,
+      "eps": 5.55
+    }
+  },
+  {
+    "stock_code": "601398",
+    "period": "2026Q3",
+    "company_name": "工商银行",
+    "file_name": "601398_2026-10-31.pdf",
+    "source_page": 2,
+    "metrics": {
+      "revenue_yi": 6671.37,
+      "net_profit_yi": 2856.40,
+      "deducted_profit_yi": null,
+      "cashflow_yi": 15446.50,
+      "total_assets_yi": 578234.37,
+      "roe": 9.33,
+      "eps": 0.78
+    }
+  }
+]

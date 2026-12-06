@@ -2,6 +2,7 @@
 """金融财报领域插件实现（完全自包含：词典、解析规则、SQL/计算工具、元数据路由与专属看板 API）。"""
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -163,7 +164,7 @@ class FinancePlugin(DomainPlugin):
                         SELECT stock_code, period, company_name, report_type,
                                revenue_yi, revenue_yoy, net_profit_yi, net_profit_yoy,
                                deducted_profit_yi, cashflow_yi, total_assets_yi, roe, eps,
-                               extraction_source, updated_at
+                               extraction_source, source_pages_json, audit_flags_json, updated_at
                         FROM financial_metrics
                         WHERE period = ?
                         ORDER BY revenue_yi DESC NULLS LAST
@@ -176,7 +177,7 @@ class FinancePlugin(DomainPlugin):
                         SELECT stock_code, period, company_name, report_type,
                                revenue_yi, revenue_yoy, net_profit_yi, net_profit_yoy,
                                deducted_profit_yi, cashflow_yi, total_assets_yi, roe, eps,
-                               extraction_source, updated_at
+                               extraction_source, source_pages_json, audit_flags_json, updated_at
                         FROM financial_metrics
                         ORDER BY period DESC, revenue_yi DESC NULLS LAST
                         """
@@ -185,6 +186,8 @@ class FinancePlugin(DomainPlugin):
             items: List[Dict[str, Any]] = []
             for r in rows:
                 d = dict(r)
+                d["source_pages"] = json.loads(d.pop("source_pages_json", "{}") or "{}")
+                d["audit_flags"] = json.loads(d.pop("audit_flags_json", "[]") or "[]")
                 rev = d.get("revenue_yi")
                 np_ = d.get("net_profit_yi")
                 if rev is not None and np_ is not None and rev > 0:
