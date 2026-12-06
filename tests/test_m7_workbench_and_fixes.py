@@ -62,10 +62,12 @@ def _make_pdf_pages(path: Path, pages_text: Sequence[str]) -> Path:
 
 
 def test_adaptive_borderless_table_signal_detection():
-    """模块 1：验证页面级无框线表格信号检测（纯文本 False，多列数字行 >=3 True）。"""
+    """模块 1：验证页面级无框线表格信号检测（纯文本/日期/引用 False，多列数字行 >=3 True）。"""
     prose = (
         "This is a regular narrative paragraph explaining software architecture and design principles.\n"
         "It mentions version 2 and year 2026 in passing without forming any numeric table.\n"
+        "2025年10月30日发布第1版，详见第 2.1 节与参考文献 [3, 4]。\n"
+        "Page 1 of 12 discusses 10 items and 20 tests in plain prose.\n"
         "Another plain sentence with no numeric columns at all."
     )
     assert _page_has_borderless_table_signal(prose) is False
@@ -206,12 +208,16 @@ async def test_domain_scoped_idempotency_and_delete_document_lifecycle(tmp_path:
 
             # 4. 验证 DELETE /api/documents/{doc_id} 级联清理业务表、Qdrant、SQLite 与 BM25
             assert client.get("/api/papers").json()["total"] == 1
+            doc2_record = store.get_document_by_id(d2["doc_id"])
+            assert doc2_record is not None
+            assert Path(doc2_record["source_path"]).exists()
             r_del = client.delete(f"/api/documents/{d2['doc_id']}")
             assert r_del.status_code == 200
             assert r_del.json()["ok"] is True
             assert client.get("/api/papers").json()["total"] == 0
             assert vstore.count_by_doc_id(d2["doc_id"]) == 0
             assert store.get_document_by_id(d2["doc_id"]) is None
+            assert not Path(doc2_record["source_path"]).parent.exists()
             # 不影响 general 域那一份
             assert store.get_document_by_id(d1["doc_id"]) is not None
             assert client.get("/api/general/summaries").json()["total"] == 1

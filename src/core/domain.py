@@ -26,7 +26,7 @@ _GENERAL_DOC_TYPE_RULES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("研究与分析报告", ("abstract", "introduction", "methodology", "executive summary", "研究报告", "白皮书", "分析报告", "调查报告", "摘要")),
 )
 
-_GENERAL_SQL_SCHEMA_HINT = """表名：doc_summaries（通用文档结构化画像与摘要索引表，主键 doc_id）
+_GENERAL_SQL_SCHEMA_HINT = """表名：doc_summaries（通用域 `domain='general'` 文档结构化画像索引表，主键 doc_id）
 列说明：
   - doc_id            TEXT     文档唯一 ID
   - title             TEXT     文档标题
@@ -39,10 +39,10 @@ _GENERAL_SQL_SCHEMA_HINT = """表名：doc_summaries（通用文档结构化画�
 
 安全与查询提示：
   - 仅允许只读 SELECT 查询 `doc_summaries` 单表，严禁访问其他系统表或业务表。
-  - 跨文档数量统计、按文档类型分组、总页数/表格数汇总时优先使用本工具；查具体条款、正文细节与表格单元格数据时结合 `rag_search`。"""
+  - 注意：`doc_summaries` 仅收录通过通用域（`domain='general'`）入库的文档；若需盘点全库（含所有垂直领域）文档总览，请调用 `list_documents`。"""
 
 _GENERAL_SYSTEM_PROMPT_ADDON = """【通用文档分析准则】
-1. 统计已入库文档数量、按文档类型分组、汇总页数或表格数、快速筛查文档主题与实体时，优先调用 `query_general_docs_sql` 查询 `doc_summaries` 表。
+1. `list_documents` 覆盖全库所有已入库文档（含各垂直领域），`query_general_docs_sql` 仅查询通过通用域（`domain='general'`）入库的文档画像表 `doc_summaries`。盘点全库总文档数或跨领域覆盖范围时优先调用 `list_documents`；筛选或汇总通用域文档类型、页数与表格数时调用 `query_general_docs_sql`。
 2. 查询具体条款、技术参数、正文细节与完整表格数据时，调用 `rag_search` 并注明来源文档与页码。
 3. 涉及任何差值、占比、合计、倍数、增速等数值计算，严禁心算，必须调用 `python_calculator`。
 4. 检索与摘要表均未命中时明确说明资料中未披露，绝不凭猜测补齐数据。"""

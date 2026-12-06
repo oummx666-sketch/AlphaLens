@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from pathlib import Path
 from typing import Any, Dict, Optional, Set
 
@@ -148,7 +149,7 @@ class AppContainer:
         )
 
     async def delete_document(self, doc_id: str) -> Optional[Dict[str, Any]]:
-        """完整生命周期清理：领域业务表 -> Qdrant 向量点 -> SQLite 文档/分块 -> 内存 BM25。"""
+        """完整生命周期清理：领域业务表 -> Qdrant 向量点 -> SQLite 文档/分块 -> 内存 BM25 -> 上传临时目录。"""
         async with self.ingest_lock:
             doc = self.sqlite_store.get_document_by_id(doc_id)
             if not doc:
@@ -160,6 +161,16 @@ class AppContainer:
             await asyncio.to_thread(self.vector_store.delete_by_doc_id, doc_id)
             self.sqlite_store.delete_document(doc_id)
             await asyncio.to_thread(self.retriever.bm25_index.remove_doc, doc_id)
+            # 若为 Web 上传目录（data/uploads/req_* 或 job_*）内的文件，顺带回收临时目录防磁盘膨胀
+            raw_src = doc.get("source_path")
+            if raw_src:
+                try:
+                    src_parent = Path(str(raw_src)).resolve().parent
+                    upload_root = self.upload_dir.resolve()
+                    if src_parent != upload_root and src_parent.is_relative_to(upload_root):
+                        shutil.rmtree(src_parent, ignore_errors=True)
+                except Exception:
+                    pass
             return doc
 
     async def close(self) -> None:

@@ -275,7 +275,9 @@ async def _cmd_refresh_metrics(args: argparse.Namespace) -> None:
                 isolate_crash=True,
             )
             meta = plugin.extract_doc_metadata(pdf, pages)
-            existing = sqlite_store.get_document_by_source(str(pdf.resolve()))
+            existing = sqlite_store.get_document_by_source(
+                str(pdf.resolve()), domain="finance"
+            )
             doc_id = existing["doc_id"] if existing else pdf.stem
             res = await plugin.on_document_ingested(
                 doc_id=doc_id,

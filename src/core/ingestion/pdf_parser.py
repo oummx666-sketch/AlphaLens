@@ -468,13 +468,31 @@ _NUMERIC_CELL_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?)"
     r"(?:\s*(?:%|％|ms|s|MB|GB|KB|M|B|K|元|万元|亿元|件|台|个|项|次|倍))?(?![A-Za-z0-9_])"
 )
+_DATE_OR_PAGE_NOISE_RE = re.compile(
+    r"(?:20\d{2}\s*[-/年]\s*\d{1,2}(?:\s*[-/月]\s*\d{1,2}\s*日?)?|"
+    r"\b(?:Page|p\.?|第)\s*\d+\s*(?:of\s*\d+|/\s*\d+|页)?\b)",
+    re.IGNORECASE,
+)
+
+
+def _line_has_columnar_numbers(line: str) -> bool:
+    """判断单行是否具有至少两列视觉分隔（双空格/制表符）且含数值列，避免自然语言日期/引用误触发。"""
+    cleaned = _DATE_OR_PAGE_NOISE_RE.sub(" ", line).strip()
+    if not cleaned:
+        return False
+    # 必须存在至少两段由双空格或制表符分隔的列，且至少两列包含数值 token
+    cols = [c.strip() for c in re.split(r"(?:\t|\s{2,})", cleaned) if c.strip()]
+    if len(cols) < 2:
+        return False
+    num_cols = sum(1 for c in cols if _NUMERIC_CELL_TOKEN_RE.search(c))
+    return num_cols >= 2
 
 
 def _page_has_borderless_table_signal(
     page_full_text: str,
     text_blocks: Optional[Sequence[Tuple[float, float, float, float, str]]] = None,
 ) -> bool:
-    """判断页面是否具有无框线数据表特征（按原文行或视觉 y 坐标同行聚类，连续 >=3 行含 >=2 个数值列）。"""
+    """判断页面是否具有无框线数据表特征（按视觉多列分隔 + 连续 >=3 行含 >=2 个数值列）。"""
     lines_to_check: List[str] = []
     if page_full_text and page_full_text.strip():
         lines_to_check.extend(page_full_text.splitlines())
@@ -514,7 +532,7 @@ def _page_has_borderless_table_signal(
         if not line or len(line) > 180 or line in seen_lines:
             continue
         seen_lines.add(line)
-        if len(_NUMERIC_CELL_TOKEN_RE.findall(line)) >= 2:
+        if _line_has_columnar_numbers(line):
             numeric_rows += 1
             if numeric_rows >= 3:
                 return True
