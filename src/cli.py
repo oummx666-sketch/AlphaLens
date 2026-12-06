@@ -418,6 +418,7 @@ async def _cmd_eval(args: argparse.Namespace) -> None:
     container = AppContainer()
     try:
         stats = container.sqlite_store.get_stats()
+        stats["qdrant_points"] = container.vector_store.count()
         ablation_unfiltered = None
         ablation_filtered = None
         agent_blind = None
@@ -430,21 +431,38 @@ async def _cmd_eval(args: argparse.Namespace) -> None:
                 flush=True,
             )
             ablation_unfiltered = run_retrieval_ablation(
-                container, r_cases, modes=modes, top_k=args.top_k, use_metadata_filter=False  # type: ignore[arg-type]
+                container,
+                r_cases,
+                modes=modes,  # type: ignore[arg-type]
+                top_k=args.top_k,
+                use_metadata_filter=False,
+                cold_start=True,
+                measure_warm_cache=args.measure_warm_cache,
             )
             print("[Eval] 运行带 Metadata 过滤检索消融...", flush=True)
             ablation_filtered = run_retrieval_ablation(
-                container, r_cases, modes=modes, top_k=args.top_k, use_metadata_filter=True  # type: ignore[arg-type]
+                container,
+                r_cases,
+                modes=modes,  # type: ignore[arg-type]
+                top_k=args.top_k,
+                use_metadata_filter=True,
+                cold_start=True,
+                measure_warm_cache=False,
             )
 
         if args.agent_file:
             a_cases = json.loads(Path(args.agent_file).read_text(encoding="utf-8"))
             print(
-                f"[Eval] 运行端到端 Agent 盲测评测 ({len(a_cases)} 题, split={args.split})...",
+                f"[Eval] 运行端到端 Agent 盲测评测 ({len(a_cases)} 题, split={args.split}, repeats={args.repeats})...",
                 flush=True,
             )
             agent_blind = await run_agent_benchmark(
-                container, a_cases, split=args.split, domain="finance", mode="hybrid"
+                container,
+                a_cases,
+                split=args.split,
+                domain="finance",
+                mode="hybrid",
+                repeats=args.repeats,
             )
 
         md = render_eval_markdown(
@@ -690,7 +708,18 @@ def main() -> None:
     p_eval.add_argument("--split", default="blind_test")
     p_eval.add_argument("--modes", default="bm25,dense,hybrid,hybrid_rerank")
     p_eval.add_argument("--top-k", type=int, default=5)
-    p_eval.add_argument("--output-md", default="eval_reports/m4_eval_report.md")
+    p_eval.add_argument(
+        "--measure-warm-cache",
+        action="store_true",
+        help="额外复测热缓存命中延迟，输出冷/热对照表",
+    )
+    p_eval.add_argument(
+        "--repeats",
+        type=int,
+        default=1,
+        help="端到端盲测重复运行轮次（>1 时自动计算一致率与通过率标准差）",
+    )
+    p_eval.add_argument("--output-md", default="eval_reports/m53_eval_report.md")
 
     p_ex = sub.add_parser("eval-extraction", help="按独立金标评测 financial_metrics 字段级准确率")
     p_ex.add_argument("--gold-file", required=True, help="独立金标 JSON 路径")

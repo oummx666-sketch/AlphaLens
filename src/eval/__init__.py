@@ -9,10 +9,15 @@ from .extraction_eval import (
 from .metrics import (
     AgentCaseResult,
     RetrievalCaseResult,
+    bootstrap_ci,
+    compute_ndcg_at_k,
+    estimate_cost_cny,
     evaluate_agent_answer,
     evaluate_retrieval_hits,
+    evaluate_retrieval_hits_detailed,
     extract_numbers,
     number_matches_any,
+    percentile,
 )
 from .runner import render_eval_markdown, run_agent_benchmark, run_retrieval_ablation
 
@@ -20,12 +25,17 @@ __all__ = [
     "EVAL_FIELDS",
     "AgentCaseResult",
     "RetrievalCaseResult",
+    "bootstrap_ci",
+    "compute_ndcg_at_k",
+    "estimate_cost_cny",
     "evaluate_agent_answer",
     "evaluate_extraction_against_gold",
     "evaluate_retrieval_hits",
+    "evaluate_retrieval_hits_detailed",
     "extract_numbers",
     "load_predicted_metrics_from_db",
     "number_matches_any",
+    "percentile",
     "render_eval_markdown",
     "render_extraction_eval_markdown",
     "run_agent_benchmark",

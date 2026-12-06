@@ -73,24 +73,34 @@ class APIEmbedder(BaseEmbedder):
                     json=payload,
                     timeout=self.timeout,
                 )
-                if resp.status_code in (429, 500, 502, 503, 504):
+                if resp.status_code in (429, 500, 502, 503, 504) or (
+                    resp.status_code == 400 and attempt < 2
+                ):
                     raise httpx.HTTPStatusError(
-                        f"可重试状态码 {resp.status_code}: {resp.text[:200]}",
+                        f"可重试状态码 {resp.status_code}: {resp.text[:240]}",
                         request=resp.request,
                         response=resp,
                     )
-                resp.raise_for_status()
+                if resp.status_code >= 400:
+                    raise httpx.HTTPStatusError(
+                        f"Embedding API 错误 {resp.status_code}: {resp.text[:240]}",
+                        request=resp.request,
+                        response=resp,
+                    )
                 data = resp.json().get("data", [])
                 data_sorted = sorted(data, key=lambda x: x.get("index", 0))
                 return [item["embedding"] for item in data_sorted]
             except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
                 if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (
+                    400,
                     429,
                     500,
                     502,
                     503,
                     504,
                 ):
+                    raise
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 400 and attempt >= 2:
                     raise
                 last_err = exc
                 if attempt >= self.max_retries - 1:

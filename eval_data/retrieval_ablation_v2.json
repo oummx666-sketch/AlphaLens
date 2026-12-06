@@ -1,0 +1,782 @@
+[
+  {
+    "id": "R01",
+    "category": "business_strategy",
+    "query": "贵州茅台2025年年报总结的企业核心竞争力包含哪几个方面",
+    "expected_stock_code": "600519",
+    "expected_period": "2025A",
+    "expected_pages": [
+      9
+    ],
+    "expected_keywords": [
+      "五大核心竞争力"
+    ]
+  },
+  {
+    "id": "R02",
+    "category": "risk_variance",
+    "query": "贵州茅台2025年经营活动和筹资活动现金流变动背后的原因是什么",
+    "expected_stock_code": "600519",
+    "expected_period": "2025A",
+    "expected_pages": [
+      10
+    ],
+    "expected_keywords": [
+      "回购股票"
+    ]
+  },
+  {
+    "id": "R03",
+    "category": "business_strategy",
+    "query": "贵州茅台基酒留存以及从生产到出厂至少需要多少年的工艺说明在哪一页",
+    "expected_stock_code": "600519",
+    "expected_period": "2025A",
+    "expected_pages": [
+      16
+    ],
+    "expected_keywords": [
+      "至少需要五年"
+    ]
+  },
+  {
+    "id": "R04",
+    "category": "shareholder_capital",
+    "query": "贵州茅台2025年中期分红每10股派发现金红利的具体方案",
+    "expected_stock_code": "600519",
+    "expected_period": "2025A",
+    "expected_pages": [
+      33
+    ],
+    "expected_keywords": [
+      "239.57"
+    ]
+  },
+  {
+    "id": "R05",
+    "category": "business_strategy",
+    "query": "贵州茅台2026年前三季度数字化直营营销平台的酒类不含税销售收入是多少",
+    "expected_stock_code": "600519",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      3
+    ],
+    "expected_keywords": [
+      "i茅台"
+    ]
+  },
+  {
+    "id": "R06",
+    "category": "governance_people",
+    "query": "贵州茅台2026年三季度合并利润表披露的会计机构负责人是谁",
+    "expected_stock_code": "600519",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      8
+    ],
+    "expected_keywords": [
+      "蔡聪应"
+    ]
+  },
+  {
+    "id": "R07",
+    "category": "business_strategy",
+    "query": "五粮液2025年报如何描述宜宾产区生态酿造与古窖池优势",
+    "expected_stock_code": "000858",
+    "expected_period": "2025A",
+    "expected_pages": [
+      12
+    ],
+    "expected_keywords": [
+      "五粮浓香"
+    ]
+  },
+  {
+    "id": "R08",
+    "category": "business_strategy",
+    "query": "五粮液2025年报中关于ESG国际评级提升和智能工厂入选情况的描述",
+    "expected_stock_code": "000858",
+    "expected_period": "2025A",
+    "expected_pages": [
+      13
+    ],
+    "expected_keywords": [
+      "MSCI"
+    ]
+  },
+  {
+    "id": "R09",
+    "category": "governance_people",
+    "query": "五粮液2025年期末在职员工总人数以及不同学历层次的人数构成",
+    "expected_stock_code": "000858",
+    "expected_period": "2025A",
+    "expected_pages": [
+      32
+    ],
+    "expected_keywords": [
+      "25,216"
+    ]
+  },
+  {
+    "id": "R10",
+    "category": "governance_people",
+    "query": "五粮液2026年三季报财务报表落款中的法定代表人和主管会计负责人分别是谁",
+    "expected_stock_code": "000858",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      7
+    ],
+    "expected_keywords": [
+      "邓敏"
+    ]
+  },
+  {
+    "id": "R11",
+    "category": "business_strategy",
+    "query": "宁德时代2025年报披露的国内外专利申请总数及新推出的电池产品名称",
+    "expected_stock_code": "300750",
+    "expected_period": "2025A",
+    "expected_pages": [
+      20
+    ],
+    "expected_keywords": [
+      "54,538"
+    ]
+  },
+  {
+    "id": "R12",
+    "category": "risk_variance",
+    "query": "宁德时代2025年经营性现金流大幅增长和投资活动现金流下降的主要原因",
+    "expected_stock_code": "300750",
+    "expected_period": "2025A",
+    "expected_pages": [
+      30
+    ],
+    "expected_keywords": [
+      "销售回款增加"
+    ]
+  },
+  {
+    "id": "R13",
+    "category": "governance_people",
+    "query": "宁德时代2025年报关于深交所信息披露考核评级及投资者沟通渠道的说明",
+    "expected_stock_code": "300750",
+    "expected_period": "2025A",
+    "expected_pages": [
+      44
+    ],
+    "expected_keywords": [
+      "互动易"
+    ]
+  },
+  {
+    "id": "R14",
+    "category": "shareholder_capital",
+    "query": "宁德时代2026年三季报中股东向高校教育发展基金会捐赠股票减少限售股的说明",
+    "expected_stock_code": "300750",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      4
+    ],
+    "expected_keywords": [
+      "复旦大学"
+    ]
+  },
+  {
+    "id": "R15",
+    "category": "governance_people",
+    "query": "比亚迪2025年报重要提示中声明保证财务报告真实准确的高管名单",
+    "expected_stock_code": "002594",
+    "expected_period": "2025A",
+    "expected_pages": [
+      5
+    ],
+    "expected_keywords": [
+      "王传福"
+    ]
+  },
+  {
+    "id": "R16",
+    "category": "risk_variance",
+    "query": "比亚迪2025年是否开展以投机为目的或套期保值为目的的衍生品投资",
+    "expected_stock_code": "002594",
+    "expected_period": "2025A",
+    "expected_pages": [
+      45
+    ],
+    "expected_keywords": [
+      "不存在以投机为目的"
+    ]
+  },
+  {
+    "id": "R17",
+    "category": "governance_people",
+    "query": "比亚迪2025年末母公司与子公司在职员工总数及技术人员和生产人员数量",
+    "expected_stock_code": "002594",
+    "expected_period": "2025A",
+    "expected_pages": [
+      69
+    ],
+    "expected_keywords": [
+      "869,622"
+    ]
+  },
+  {
+    "id": "R18",
+    "category": "risk_variance",
+    "query": "比亚迪2026年前三季度财务费用相比上年同期大幅变动的情况表在哪一页",
+    "expected_stock_code": "002594",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      4
+    ],
+    "expected_keywords": [
+      "7,368,306,000"
+    ]
+  },
+  {
+    "id": "R19",
+    "category": "shareholder_capital",
+    "query": "美的集团2025年年度现金分红每10股派息方案披露在年报第几页",
+    "expected_stock_code": "000333",
+    "expected_period": "2025A",
+    "expected_pages": [
+      4
+    ],
+    "expected_keywords": [
+      "方洪波"
+    ]
+  },
+  {
+    "id": "R20",
+    "category": "business_strategy",
+    "query": "美的集团2025年工业技术板块伺服电机精密减速机及人形机器人关节模组出货情况",
+    "expected_stock_code": "000333",
+    "expected_period": "2025A",
+    "expected_pages": [
+      31
+    ],
+    "expected_keywords": [
+      "高工机器人"
+    ]
+  },
+  {
+    "id": "R21",
+    "category": "governance_people",
+    "query": "美的集团2025年末全球在职员工合计人数及硕博本科学历分布",
+    "expected_stock_code": "000333",
+    "expected_period": "2025A",
+    "expected_pages": [
+      78
+    ],
+    "expected_keywords": [
+      "198,570"
+    ]
+  },
+  {
+    "id": "R22",
+    "category": "risk_variance",
+    "query": "美的集团2026年前三季度扣非净利润下滑与人民币汇率波动之间的关系说明",
+    "expected_stock_code": "000333",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      2
+    ],
+    "expected_keywords": [
+      "汇率损失"
+    ]
+  },
+  {
+    "id": "R23",
+    "category": "business_strategy",
+    "query": "万科A2025年境内房地产开发业务七大区域的结算面积与结算收入概况",
+    "expected_stock_code": "000002",
+    "expected_period": "2025A",
+    "expected_pages": [
+      18
+    ],
+    "expected_keywords": [
+      "1,256.7"
+    ]
+  },
+  {
+    "id": "R24",
+    "category": "risk_variance",
+    "query": "万科A2025年报对未来开工和竣工计划可能发生调整的特别提示因素有哪些",
+    "expected_stock_code": "000002",
+    "expected_period": "2025A",
+    "expected_pages": [
+      36
+    ],
+    "expected_keywords": [
+      "拆迁进度"
+    ]
+  },
+  {
+    "id": "R25",
+    "category": "governance_people",
+    "query": "万科A2025年报披露第二十届董事会成员离任变动及现存董事人数的说明",
+    "expected_stock_code": "000002",
+    "expected_period": "2025A",
+    "expected_pages": [
+      72
+    ],
+    "expected_keywords": [
+      "郁亮"
+    ]
+  },
+  {
+    "id": "R26",
+    "category": "governance_people",
+    "query": "万科A2025年报关于高管固定薪酬与基于净利润考核的年度奖金激励机制介绍",
+    "expected_stock_code": "000002",
+    "expected_period": "2025A",
+    "expected_pages": [
+      88
+    ],
+    "expected_keywords": [
+      "奖金包"
+    ]
+  },
+  {
+    "id": "R27",
+    "category": "shareholder_capital",
+    "query": "万科A2026年三季度末普通股股东总户数中A股和H股各有多少户",
+    "expected_stock_code": "000002",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      4
+    ],
+    "expected_keywords": [
+      "519273"
+    ]
+  },
+  {
+    "id": "R28",
+    "category": "business_strategy",
+    "query": "万科A2026年前三季度实际完成房屋交付套数与累计销售金额进展",
+    "expected_stock_code": "000002",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      6
+    ],
+    "expected_keywords": [
+      "3.4万套"
+    ]
+  },
+  {
+    "id": "R29",
+    "category": "governance_people",
+    "query": "隆基绿能2025年年度财务报告是由哪家会计师事务所审计并出具何种意见的",
+    "expected_stock_code": "601012",
+    "expected_period": "2025A",
+    "expected_pages": [
+      6
+    ],
+    "expected_keywords": [
+      "毕马威华振"
+    ]
+  },
+  {
+    "id": "R30",
+    "category": "business_strategy",
+    "query": "隆基绿能2025年报披露的资产负债率有息负债率及组件可融资评级次数",
+    "expected_stock_code": "601012",
+    "expected_period": "2025A",
+    "expected_pages": [
+      24
+    ],
+    "expected_keywords": [
+      "PVTech"
+    ]
+  },
+  {
+    "id": "R31",
+    "category": "risk_variance",
+    "query": "隆基绿能2025年报解释研发投入统计口径与报表研发费用存在差异的原因",
+    "expected_stock_code": "601012",
+    "expected_period": "2025A",
+    "expected_pages": [
+      29
+    ],
+    "expected_keywords": [
+      "中试"
+    ]
+  },
+  {
+    "id": "R32",
+    "category": "governance_people",
+    "query": "隆基绿能2025年报关于取消监事会改由审计委员会履职的治理改革说明",
+    "expected_stock_code": "601012",
+    "expected_period": "2025A",
+    "expected_pages": [
+      48
+    ],
+    "expected_keywords": [
+      "职工董事"
+    ]
+  },
+  {
+    "id": "R33",
+    "category": "governance_people",
+    "query": "隆基绿能2025年末在职员工总人数以及博士和硕士学历人数各是多少",
+    "expected_stock_code": "601012",
+    "expected_period": "2025A",
+    "expected_pages": [
+      59
+    ],
+    "expected_keywords": [
+      "32,775"
+    ]
+  },
+  {
+    "id": "R34",
+    "category": "risk_variance",
+    "query": "隆基绿能2026年前三季度归母净亏损较上年同期扩大的主要原因说明",
+    "expected_stock_code": "601012",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      3
+    ],
+    "expected_keywords": [
+      "净亏损"
+    ]
+  },
+  {
+    "id": "R35",
+    "category": "governance_people",
+    "query": "招商银行2025年度财务报告的境内和境外审计师分别是哪家机构",
+    "expected_stock_code": "600036",
+    "expected_period": "2025A",
+    "expected_pages": [
+      4
+    ],
+    "expected_keywords": [
+      "安永华明"
+    ]
+  },
+  {
+    "id": "R36",
+    "category": "business_strategy",
+    "query": "招商银行2025年净利息收入与非利息净收入各自占比以及利息收入下降原因",
+    "expected_stock_code": "600036",
+    "expected_period": "2025A",
+    "expected_pages": [
+      20
+    ],
+    "expected_keywords": [
+      "生息资产收益率"
+    ]
+  },
+  {
+    "id": "R37",
+    "category": "business_strategy",
+    "query": "招商银行2025年推进人工智能转型时的信息科技投入金额与研发人员规模",
+    "expected_stock_code": "600036",
+    "expected_period": "2025A",
+    "expected_pages": [
+      44
+    ],
+    "expected_keywords": [
+      "129.01"
+    ]
+  },
+  {
+    "id": "R38",
+    "category": "shareholder_capital",
+    "query": "招商银行2026年三季度末普通股股东总户数以及A股和H股股东分别有多少户",
+    "expected_stock_code": "600036",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      3
+    ],
+    "expected_keywords": [
+      "582,672"
+    ]
+  },
+  {
+    "id": "R39",
+    "category": "risk_variance",
+    "query": "招商银行2026年三季报披露商业银行资本管理办法下的杠杆率水平变化",
+    "expected_stock_code": "600036",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      11
+    ],
+    "expected_keywords": [
+      "杠杆率"
+    ]
+  },
+  {
+    "id": "R40",
+    "category": "governance_people",
+    "query": "中信证券2025年报重要提示中的公司负责人及审计机构名称",
+    "expected_stock_code": "600030",
+    "expected_period": "2025A",
+    "expected_pages": [
+      2
+    ],
+    "expected_keywords": [
+      "张佑君"
+    ]
+  },
+  {
+    "id": "R41",
+    "category": "business_strategy",
+    "query": "中信证券2025年报如何介绍其海外分支机构布局及一带一路跨境服务网络",
+    "expected_stock_code": "600030",
+    "expected_period": "2025A",
+    "expected_pages": [
+      36
+    ],
+    "expected_keywords": [
+      "13个国家"
+    ]
+  },
+  {
+    "id": "R42",
+    "category": "risk_variance",
+    "query": "中信证券2025年报对外部地缘冲突及宏观经济不确定性面临风险的阐述",
+    "expected_stock_code": "600030",
+    "expected_period": "2025A",
+    "expected_pages": [
+      46
+    ],
+    "expected_keywords": [
+      "贸易摩擦"
+    ]
+  },
+  {
+    "id": "R43",
+    "category": "shareholder_capital",
+    "query": "中信证券2025年10月和11月公开发行第七期与第八期公司债券的规模与票面利率",
+    "expected_stock_code": "600030",
+    "expected_period": "2025A",
+    "expected_pages": [
+      122
+    ],
+    "expected_keywords": [
+      "1.75%"
+    ]
+  },
+  {
+    "id": "R44",
+    "category": "risk_variance",
+    "query": "中信证券2026年前三季度利润同比大幅增长以及经营现金净流入激增的原因",
+    "expected_stock_code": "600030",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      5
+    ],
+    "expected_keywords": [
+      "融出资金"
+    ]
+  },
+  {
+    "id": "R45",
+    "category": "shareholder_capital",
+    "query": "中信证券2026年9月末股东总户数以及第一大股东中信金控的持股比例",
+    "expected_stock_code": "600030",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      6
+    ],
+    "expected_keywords": [
+      "630,879"
+    ]
+  },
+  {
+    "id": "R46",
+    "category": "business_strategy",
+    "query": "中国平安2025年人工智能在寿险极速理赔以及产险反欺诈减损方面的应用成效",
+    "expected_stock_code": "601318",
+    "expected_period": "2025A",
+    "expected_pages": [
+      39
+    ],
+    "expected_keywords": [
+      "105.1亿元"
+    ]
+  },
+  {
+    "id": "R47",
+    "category": "shareholder_capital",
+    "query": "中国平安2025年末综合偿付能力充足率以及全年每股现金股息和分红总额",
+    "expected_stock_code": "601318",
+    "expected_period": "2025A",
+    "expected_pages": [
+      86
+    ],
+    "expected_keywords": [
+      "193.3%"
+    ]
+  },
+  {
+    "id": "R48",
+    "category": "governance_people",
+    "query": "中国平安2025年报关于董事长总经理等高管绩效薪酬延后发放年限和比例的规定",
+    "expected_stock_code": "601318",
+    "expected_period": "2025A",
+    "expected_pages": [
+      157
+    ],
+    "expected_keywords": [
+      "延期支付"
+    ]
+  },
+  {
+    "id": "R49",
+    "category": "business_strategy",
+    "query": "中国平安2026年前三季度AI坐席客服服务量以及AI编程工具在研发中的渗透率",
+    "expected_stock_code": "601318",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      15
+    ],
+    "expected_keywords": [
+      "14.84亿次"
+    ]
+  },
+  {
+    "id": "R50",
+    "category": "shareholder_capital",
+    "query": "中国平安2026年三季报对核心员工持股激励计划持股上限比例的规定",
+    "expected_stock_code": "601318",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      16
+    ],
+    "expected_keywords": [
+      "长期服务计划"
+    ]
+  },
+  {
+    "id": "R51",
+    "category": "business_strategy",
+    "query": "平安银行2026年三季报披露的线上活跃用户数及网点商户获客平台名称",
+    "expected_stock_code": "000001",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      10
+    ],
+    "expected_keywords": [
+      "平安好邻居"
+    ]
+  },
+  {
+    "id": "R52",
+    "category": "risk_variance",
+    "query": "泸州老窖2026年前三季度新增银行借款和偿还到期长期借款现金流变化说明",
+    "expected_stock_code": "000568",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      4
+    ],
+    "expected_keywords": [
+      "一年期银行借款"
+    ]
+  },
+  {
+    "id": "R53",
+    "category": "risk_variance",
+    "query": "格力电器2026年前三季度营业总收入及利润变动概况说明位于报告第几页",
+    "expected_stock_code": "000651",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      3
+    ],
+    "expected_keywords": [
+      "1,265.44"
+    ]
+  },
+  {
+    "id": "R54",
+    "category": "risk_variance",
+    "query": "洋河股份2026年前三季度经营现金流净额大幅下降及筹资现金流增长的原因",
+    "expected_stock_code": "002304",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      4
+    ],
+    "expected_keywords": [
+      "分配股利"
+    ]
+  },
+  {
+    "id": "R55",
+    "category": "shareholder_capital",
+    "query": "海康威视2026年三季报关于前10名股东是否参与转融通出借股份的披露",
+    "expected_stock_code": "002415",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      4
+    ],
+    "expected_keywords": [
+      "转融通"
+    ]
+  },
+  {
+    "id": "R56",
+    "category": "risk_variance",
+    "query": "东方财富2026年前三季度手续费及佣金净收入同比大增的主要业务驱动因素",
+    "expected_stock_code": "300059",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      3
+    ],
+    "expected_keywords": [
+      "证券经纪业务"
+    ]
+  },
+  {
+    "id": "R57",
+    "category": "business_strategy",
+    "query": "迈瑞医疗2026年前三季度国内市场收入表现以及诊断试剂行业景气度分析",
+    "expected_stock_code": "300760",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      5
+    ],
+    "expected_keywords": [
+      "127.33"
+    ]
+  },
+  {
+    "id": "R58",
+    "category": "shareholder_capital",
+    "query": "恒瑞医药2026年第三季度控股股东对外捐赠A股股票的具体股数说明",
+    "expected_stock_code": "600276",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      4
+    ],
+    "expected_keywords": [
+      "870,000"
+    ]
+  },
+  {
+    "id": "R59",
+    "category": "risk_variance",
+    "query": "伊利股份2026年前三季度经营活动现金流净额大幅增长的主要原因",
+    "expected_stock_code": "600887",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      3
+    ],
+    "expected_keywords": [
+      "64.27"
+    ]
+  },
+  {
+    "id": "R60",
+    "category": "shareholder_capital",
+    "query": "工商银行2026年下半年在银行间债券市场发行二级资本债和赎回境外资本债的情况",
+    "expected_stock_code": "601398",
+    "expected_period": "2026Q3",
+    "expected_pages": [
+      7
+    ],
+    "expected_keywords": [
+      "1,800億"
+    ]
+  }
+]
