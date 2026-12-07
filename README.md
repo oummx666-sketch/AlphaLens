@@ -6,6 +6,28 @@
 
 ---
 
+## 系统演示
+
+> 以下均为真实本地服务实拍截图（38 份公开 PDF 同库共存：30 份 A 股财报 + 8 篇 arXiv 学术论文，SQLite `11,856` 块 == Qdrant `11,856` 向量，差值 `0`）。
+
+**1. 财报多步规划 Agent · 并行检索与 AST 安全计算器核算（`finance` 工作区）**
+
+![财报多步规划与工具轨迹](docs/screenshots/01_finance_agent_trace.png)
+
+**2. 页码级原文溯源 + 领域无关 Answer Grounding 数字核验与 Trace 监控**
+
+![原文页码溯源与数字核验](docs/screenshots/02_finance_grounding.png)
+
+**3. 多期 A 股结构化财报明细看板（30 份财报 · 字段准确率 99.52% · 空值严禁填 0）**
+
+![多期结构化财报看板](docs/screenshots/03_finance_metrics_board.png)
+
+**4. 双领域同库强隔离 · 学术论文域 `read_page` 整页实验表精读（`papers` 工作区）**
+
+![学术论文域强隔离与整页精读](docs/screenshots/04_papers_read_page.png)
+
+---
+
 ## 核心工程能力
 
 - **底座与多领域插件彻底解耦 + 同库强隔离**：
