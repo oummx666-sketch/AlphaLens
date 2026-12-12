@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, AsyncIterator, Dict, List, Optional, Set
 
 from src.core.llm import LLMClient, LLMResponse, TokenUsage
+from src.core.observability import SpanCollector
 from src.core.storage import SQLiteStore
 
 from .grounding import verify_answer_grounding
@@ -50,6 +51,7 @@ class AgentResult:
     latency_ms: float = 0.0
     ttft_ms: float = 0.0
     grounding: Dict[str, Any] = field(default_factory=dict)
+    spans: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -64,6 +66,7 @@ class AgentResult:
             "latency_ms": self.latency_ms,
             "ttft_ms": self.ttft_ms,
             "grounding": self.grounding,
+            "spans": self.spans,
         }
 
 
@@ -202,6 +205,14 @@ class AgentEngine:
         # 仅采集本轮真实工具返回的权威证据，绝不将用户提问或历史对话塞入证据池以防编造自证
         evidence_texts: List[str] = []
         ttft_ms: Optional[float] = None
+        model_name = getattr(self.llm_client, "model", None)
+        collector = SpanCollector(model=model_name)
+        root_span = collector.start_span(
+            "agent.run",
+            kind="agent",
+            attrs={"question": question.strip()[:120], "domain": domain},
+        )
+        root_closed = False
 
         yield {"event": "trace_start", "trace_id": trace_id, "session_id": sid}
 
@@ -248,31 +259,45 @@ class AgentEngine:
                 resp: Optional[LLMResponse] = None
                 step_streamed_tokens = False
 
-                if has_true_stream:
-                    async for ev in self.llm_client.chat_stream_with_tools(
-                        messages,
-                        temperature=0.1,
-                        tools=tools_schema if tools_schema else None,
-                        tool_choice="auto" if tools_schema else None,
-                    ):
-                        if ev["type"] == "content":
-                            delta = ev["delta"]
-                            if delta:
-                                if ttft_ms is None and delta.strip():
-                                    ttft_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                                if step_streamed_tokens or delta.strip():
-                                    step_streamed_tokens = True
-                                    yield {"event": "token", "delta": delta}
-                        elif ev["type"] == "done":
-                            resp = ev["response"]
-                    if resp is None:
-                        resp = LLMResponse()
-                else:
-                    resp = await self.llm_client.chat(
-                        messages,
-                        temperature=0.1,
-                        tools=tools_schema if tools_schema else None,
-                        tool_choice="auto" if tools_schema else None,
+                with collector.span(
+                    "llm.chat",
+                    kind="llm",
+                    attrs={"step": step_idx, "model": model_name},
+                ) as llm_span:
+                    if has_true_stream:
+                        async for ev in self.llm_client.chat_stream_with_tools(
+                            messages,
+                            temperature=0.1,
+                            tools=tools_schema if tools_schema else None,
+                            tool_choice="auto" if tools_schema else None,
+                        ):
+                            if ev["type"] == "content":
+                                delta = ev["delta"]
+                                if delta:
+                                    if ttft_ms is None and delta.strip():
+                                        ttft_ms = round(
+                                            (time.perf_counter() - t0) * 1000.0, 2
+                                        )
+                                    if step_streamed_tokens or delta.strip():
+                                        step_streamed_tokens = True
+                                        yield {"event": "token", "delta": delta}
+                            elif ev["type"] == "done":
+                                resp = ev["response"]
+                        if resp is None:
+                            resp = LLMResponse()
+                    else:
+                        resp = await self.llm_client.chat(
+                            messages,
+                            temperature=0.1,
+                            tools=tools_schema if tools_schema else None,
+                            tool_choice="auto" if tools_schema else None,
+                        )
+
+                    collector.record_tokens(
+                        llm_span,
+                        resp.usage.prompt_tokens,
+                        resp.usage.completion_tokens,
+                        model=model_name,
                     )
 
                 _merge_usage(total_usage, resp.usage)
@@ -327,11 +352,21 @@ class AgentEngine:
                         "arguments": parsed_args,
                     }
 
-                # 同一轮的多个工具调用通过 asyncio.gather 并发执行
-                exec_tasks = [
-                    self.tool_registry.execute(tc.name, tc.arguments_json)
-                    for tc in resp.tool_calls
-                ]
+                # 同一轮的多个工具调用通过 asyncio.gather 并发执行（每次执行独立 span）
+                async def _run_tool(tc: Any) -> Any:
+                    with collector.span(
+                        f"tool.{tc.name}",
+                        kind="tool",
+                        attrs={
+                            "tool_name": tc.name,
+                            "arguments": str(tc.arguments_json)[:200],
+                        },
+                    ) as tool_span:
+                        out = await self.tool_registry.execute(tc.name, tc.arguments_json)
+                        tool_span.attrs["ok"] = bool(out[0].get("ok", True))
+                        return out
+
+                exec_tasks = [_run_tool(tc) for tc in resp.tool_calls]
                 exec_results = await asyncio.gather(*exec_tasks)
 
                 for tc, (res_dict, t_ms) in zip(resp.tool_calls, exec_results):
@@ -384,32 +419,59 @@ class AgentEngine:
                     }
                 )
                 chunks_buf: List[str] = []
-                if has_true_stream:
-                    async for ev in self.llm_client.chat_stream_with_tools(
-                        messages, temperature=0.1
-                    ):
-                        if ev["type"] == "content" and ev["delta"]:
-                            if ttft_ms is None:
-                                ttft_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                            chunks_buf.append(ev["delta"])
-                            yield {"event": "token", "delta": ev["delta"]}
-                        elif ev["type"] == "done":
-                            _merge_usage(total_usage, ev["response"].usage)
-                else:
-                    async for delta in self.llm_client.chat_stream(messages, temperature=0.1):
-                        if delta:
-                            if ttft_ms is None:
-                                ttft_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                            chunks_buf.append(delta)
-                            yield {"event": "token", "delta": delta}
+                with collector.span(
+                    "llm.chat",
+                    kind="llm",
+                    attrs={"step": self.max_steps, "model": model_name, "forced": True},
+                ) as forced_span:
+                    if has_true_stream:
+                        async for ev in self.llm_client.chat_stream_with_tools(
+                            messages, temperature=0.1
+                        ):
+                            if ev["type"] == "content" and ev["delta"]:
+                                if ttft_ms is None:
+                                    ttft_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                                chunks_buf.append(ev["delta"])
+                                yield {"event": "token", "delta": ev["delta"]}
+                            elif ev["type"] == "done":
+                                forced_usage = ev["response"].usage
+                                _merge_usage(total_usage, forced_usage)
+                                collector.record_tokens(
+                                    forced_span,
+                                    forced_usage.prompt_tokens,
+                                    forced_usage.completion_tokens,
+                                    model=model_name,
+                                )
+                    else:
+                        async for delta in self.llm_client.chat_stream(messages, temperature=0.1):
+                            if delta:
+                                if ttft_ms is None:
+                                    ttft_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                                chunks_buf.append(delta)
+                                yield {"event": "token", "delta": delta}
                 final_answer = "".join(chunks_buf).strip()
 
             total_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             recorded_ttft = ttft_ms if ttft_ms is not None else total_latency_ms
             sources_list = list(sources_map.values())
-            grounding_dict = verify_answer_grounding(
-                final_answer, evidence_texts
-            ).to_dict()
+            with collector.span(
+                "grounding.verify",
+                kind="grounding",
+                attrs={"evidence_count": len(evidence_texts)},
+            ) as grounding_span:
+                grounding_dict = verify_answer_grounding(
+                    final_answer, evidence_texts
+                ).to_dict()
+                grounding_span.attrs["total_numbers"] = grounding_dict.get(
+                    "total_numbers", 0
+                )
+                grounding_span.attrs["unsupported_rate"] = grounding_dict.get(
+                    "unsupported_rate", 0.0
+                )
+
+            collector.end_span(root_span, status="ok")
+            root_closed = True
+            spans_list = collector.to_list()
 
             # 4. 持久化多轮会话与全链路 Trace（含真实 TTFT 与答案级数字核验）
             await asyncio.to_thread(
@@ -437,6 +499,7 @@ class AgentEngine:
                 total_tokens=total_usage.total_tokens,
                 status="ok",
                 grounding=grounding_dict,
+                spans=spans_list,
             )
 
             result = AgentResult(
@@ -451,6 +514,7 @@ class AgentEngine:
                 latency_ms=total_latency_ms,
                 ttft_ms=recorded_ttft,
                 grounding=grounding_dict,
+                spans=spans_list,
             )
             yield {"event": "done", "result": result.to_dict()}
 
@@ -458,6 +522,8 @@ class AgentEngine:
             self._schedule_summary_compression(sid)
         except Exception as exc:
             total_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            if not root_closed:
+                collector.end_span(root_span, status="error")
             await asyncio.to_thread(
                 self.sqlite_store.save_trace,
                 trace_id=trace_id,
@@ -472,6 +538,7 @@ class AgentEngine:
                 total_tokens=total_usage.total_tokens,
                 status="error",
                 error_message=f"{type(exc).__name__}: {exc}",
+                spans=collector.to_list(),
             )
             yield {"event": "error", "trace_id": trace_id, "message": str(exc)}
             raise
@@ -501,4 +568,5 @@ class AgentEngine:
             latency_ms=final_dict["latency_ms"],
             ttft_ms=float(final_dict.get("ttft_ms", 0.0)),
             grounding=dict(final_dict.get("grounding") or {}),
+            spans=list(final_dict.get("spans") or []),
         )

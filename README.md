@@ -1,5 +1,7 @@
 # AlphaLens · 多领域混合检索与原生多步规划 Agent 平台
 
+[![CI](https://github.com/oummx666-sketch/AlphaLens/actions/workflows/ci.yml/badge.svg)](https://github.com/oummx666-sketch/AlphaLens/actions/workflows/ci.yml)
+
 **AlphaLens** 是一个基于 **「领域无关通用底座 (`src/core/`) + 可插拔领域插件 (`src/domains/`)」** 架构的工程级 **RAG 引擎 + 原生 Function Calling 多步规划 Agent 平台**，目前已实盘落地 **A 股多期财报 (`finance`)** 与 **通用学术论文 (`papers`)** 双垂直领域插件同库共存与强隔离。
 
 项目不依赖 LangChain / LlamaIndex 等黑盒编排框架，通过静态架构红线测试锁死 `src/core/` 零垂直领域耦合，完整落地了 PDF 表格保真解析、子进程崩溃隔离、SHA-256 双写原子状态机入库、多领域 `domain` 防串库强隔离、Qdrant + BM25 + RRF + Rerank 混合检索、真流式 Function Calling Agent、SQL 表级授权与超时熔断、领域无关答案数字核验、FastAPI 异步 SSE 服务与无泄露离线消融评测闭环。
@@ -57,6 +59,10 @@
   - **原生双传输 MCP Server (`src/mcp/`)**：零重型第三方依赖实现标准 JSON-RPC 2.0 MCP 协议（`initialize` / `ping` / `tools/list` / `tools/call` / `resources/list` / `resources/read`），同时提供 **`stdio` (`python -m src.mcp`)** 与 **Streamable HTTP (`POST /mcp`、`GET /mcp/info`)** 双传输；按 `domain` 强隔离对外暴露只读分析工具与文档资源（`alphalens://domains/{domain}/documents/{doc_id}`），外部 Agent（Cursor / Claude Desktop / Orca）可直接挂载调用；
   - **全链路异步解阻塞 + 并发门控**：将 FastAPI 全部读/写/上传接口及 Agent 工具链中同步 SQLite / Qdrant / 磁盘 I/O 下沉 `asyncio.to_thread`，配备 `io(32)` / `llm(8)` / `chat(16)` 三道并发信号量；30 并发混合压测实测**事件循环卡顿 P95 由 `3870 ms` 降至 `11 ms`（↓99.7%），接口 P95 由 `2984 ms` 降至 `231 ms`（↓92.3%），总吞吐提升 `5.7×`（`61.71 → 354.72 RPS`）**；
   - **LLM 异步三态熔断器 (`src/core/llm/circuit_breaker.py`)**：支持 `Closed → Open → Half-Open` 状态流转与流式断连安全释放，仅对超时/网络/5xx/429 计数（4xx 业务错不触发熔断），并在 `/api/health` 与 `/api/stats` 透传实时熔断快照。
+- **M9 编排与可观测进阶（显式 StateGraph Multi-Agent · Human-in-the-Loop · OTel Span 瀑布图 · CI 门禁）**：
+  - **显式 StateGraph + SQLite 断点持久化 (`src/core/agent/graph.py` & `deep_research.py`)**：零第三方图框架依赖实现有向条件状态图与 WAL `SQLiteCheckpointer`（`workflow_checkpoints` 表），落地 **`Planner → Parallel Workers (asyncio.gather) → Critic/Verifier (最多回查 1 轮防死循环) → Human-in-the-Loop 审批门 (Interrupt) → Synthesizer`** 深度研报工作流；支持 `POST /api/research/start`、`POST /api/research/{run_id}/resume`、`GET /api/research/{run_id}`，服务重启或浏览器刷新后仍可无缝恢复审批卡片并继续/取消；
+  - **全链路 OTel 风格 Span 瀑布图 (`src/core/observability.py` & `web/`)**：无侵入埋点采集 `agent / llm / tool / grounding` 父子 Span（相对起始偏移、耗时、Token 与估算美元成本），向后兼容迁移落盘 `traces.spans_json`，前端 Trace 面板原生渲染 Langfuse 风格水平时间轴瀑布图（旧 Trace 自动优雅降级）；
+  - **GitHub Actions 三道自动化质量门禁 (`.github/workflows/ci.yml`)**：Push/PR 自动执行 `test_core_has_zero_domain_coupling` 零耦合静态红线 + 全量 Stub 单测回归 + 离线 Eval 冒烟检查。
 
 ---
 

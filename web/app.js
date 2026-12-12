@@ -5,6 +5,8 @@ const state = {
   streaming: false,
   metricsData: [],
   plugins: [],
+  traces: [],
+  activeResearchCard: null,
 };
 
 const DOMAIN_PRESETS = {
@@ -909,8 +911,9 @@ async function loadTraces() {
   $("#kpiCost").textContent = `¥ ${Number(st.est_cost_cny || 0).toFixed(4)}`;
   $("#traceCountBadge").textContent = `展示最近 ${tr.total} 条`;
 
+  state.traces = tr.traces || [];
   const tbody = $("#tracesTable tbody");
-  tbody.innerHTML = (tr.traces || [])
+  tbody.innerHTML = state.traces
     .map((t) => {
       const pills = (t.tool_steps || [])
         .map(
@@ -929,7 +932,7 @@ async function loadTraces() {
           ? `${(Number(g.unsupported_rate || 0) * 100).toFixed(1)}% (${g.grounded_numbers}/${g.total_numbers})`
           : "—";
       return `
-        <tr>
+        <tr class="trace-row" data-trace-id="${escHtml(t.trace_id)}" title="点击展开 Span 瀑布图">
           <td style="font-family:var(--font-mono);font-size:11.5px;">${escHtml(t.trace_id)}</td>
           <td style="white-space:normal;max-width:300px;">${escHtml(t.question)}${rw}</td>
           <td style="white-space:normal;max-width:280px;">${pills || '<span style="color:#64748b;">直出</span>'}</td>
@@ -943,6 +946,386 @@ async function loadTraces() {
       `;
     })
     .join("");
+
+  tbody.querySelectorAll("tr.trace-row").forEach((row) =>
+    row.addEventListener("click", () => {
+      tbody.querySelectorAll("tr.trace-row").forEach((r) => r.classList.remove("active"));
+      row.classList.add("active");
+      showTraceWaterfall(row.dataset.traceId);
+    })
+  );
+
+  // 默认展示最近一条 Trace 的瀑布图；旧数据无 span 时自动降级
+  if (state.traces.length) {
+    const first = $("#tracesTable tbody tr.trace-row");
+    if (first) {
+      first.classList.add("active");
+      showTraceWaterfall(first.dataset.traceId);
+    }
+  } else {
+    renderTraceWaterfall([], []);
+  }
+}
+
+/* ---------- OTel 风格 Span 瀑布图 ---------- */
+function spanDepth(span, byId) {
+  let depth = 0;
+  let pid = span.parent_id;
+  while (pid && byId[pid] && depth < 24) {
+    depth++;
+    pid = byId[pid].parent_id;
+  }
+  return depth;
+}
+
+function renderTraceWaterfall(spans, fallbackSteps) {
+  const box = $("#trace-waterfall");
+  if (!box) return;
+  const list = Array.isArray(spans) ? spans.slice() : [];
+
+  // 旧 Trace 无 spans：优雅降级为既有工具步骤列表，不显示空图
+  if (!list.length) {
+    const steps = Array.isArray(fallbackSteps) ? fallbackSteps : [];
+    box.innerHTML =
+      `<div class="badge-muted" style="margin-bottom:8px;">该 Trace 为旧格式（无 span 数据），降级展示工具步骤</div>` +
+      (steps.length
+        ? steps
+            .map(
+              (s) =>
+                `<div class="step-item"><span class="pill pill-blue">Step ${escHtml(s.step)}</span>` +
+                `<span class="pill ${s.ok === false ? "pill-red" : "pill-green"}">${s.ok === false ? "ERR" : "OK"}</span>` +
+                `<strong>${escHtml(s.tool_name)}</strong><span style="color:#94a3b8;">${Math.round(Number(s.latency_ms) || 0)}ms</span></div>`
+            )
+            .join("")
+        : `<div class="badge-muted">该请求未产生工具调用与 span 数据</div>`);
+    return;
+  }
+
+  list.sort((a, b) => (Number(a.start_ms) || 0) - (Number(b.start_ms) || 0));
+  const byId = {};
+  list.forEach((s) => {
+    byId[s.span_id] = s;
+  });
+  const total = Math.max(
+    ...list.map((s) => (Number(s.start_ms) || 0) + (Number(s.duration_ms) || 0)),
+    1
+  );
+
+  box.innerHTML = list
+    .map((span) => {
+      const depth = spanDepth(span, byId);
+      const start = Math.max(Number(span.start_ms) || 0, 0);
+      const dur = Math.max(Number(span.duration_ms) || 0, 0);
+      const leftPct = (start / total) * 100;
+      const widthPct = Math.max((dur / total) * 100, 0.8);
+      const kind = String(span.kind || "agent").toLowerCase();
+      const tokens = Number(span.tokens) || 0;
+      const cost = Number(span.est_cost_usd) || 0;
+      const meta = [`${dur.toFixed(0)} ms`];
+      if (tokens > 0) meta.push(`${tokens} tok`);
+      if (cost > 0) meta.push(`$${cost.toFixed(4)}`);
+      if (span.status === "error") meta.push("error");
+      return `
+        <div class="waterfall-row" style="padding-left:${depth * 14}px;">
+          <div class="waterfall-label">
+            <span class="kind-badge span-kind-${escHtml(kind)}">${escHtml(kind)}</span>
+            <span class="waterfall-name" title="${escHtml(span.name)}">${escHtml(span.name)}</span>
+          </div>
+          <div class="waterfall-track">
+            <div class="waterfall-bar span-kind-${escHtml(kind)}" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;"></div>
+          </div>
+          <div class="waterfall-meta">${escHtml(meta.join(" · "))}</div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function showTraceWaterfall(traceId) {
+  const t = (state.traces || []).find((x) => x.trace_id === traceId);
+  if (!t) return;
+  const badge = $("#traceWaterfallBadge");
+  if (badge) {
+    badge.textContent = `${t.trace_id} · ${String(t.question || "").slice(0, 46)}`;
+  }
+  renderTraceWaterfall(t.spans, t.tool_steps);
+}
+
+/* ---------- 深度研究模式（Planner → Workers → Critic → 审批 → Synthesizer） ---------- */
+const RESEARCH_STORAGE_KEY = "alphalens_research_run_id";
+const RESEARCH_NODES = ["planner", "workers", "critic", "approval", "synthesizer"];
+const RESEARCH_TERMINAL = ["completed", "cancelled", "failed"];
+
+function readResearchRunId() {
+  try {
+    return window.localStorage.getItem(RESEARCH_STORAGE_KEY) || "";
+  } catch (e) {
+    return "";
+  }
+}
+
+function storeResearchRunId(runId) {
+  try {
+    window.localStorage.setItem(RESEARCH_STORAGE_KEY, runId);
+  } catch (e) {
+    /* 隐私模式下不可用，忽略 */
+  }
+}
+
+function clearResearchRunId() {
+  try {
+    window.localStorage.removeItem(RESEARCH_STORAGE_KEY);
+  } catch (e) {
+    /* 忽略 */
+  }
+}
+
+function renderResearchProgress(currentNode, status) {
+  const panel = $("#research-panel");
+  const box = $("#research-progress");
+  if (!panel || !box) return;
+  panel.classList.remove("hidden");
+  let cur = String(currentNode || "").toLowerCase();
+  if (cur === "approval_gate") cur = "approval";
+  const st = String(status || "").toLowerCase();
+  const curIdx = RESEARCH_NODES.indexOf(cur);
+  const finishedIdx = st === "completed" ? RESEARCH_NODES.length - 1 : curIdx;
+
+  box.querySelectorAll(".research-node").forEach((node) => {
+    const idx = RESEARCH_NODES.indexOf(node.dataset.node);
+    const isCur = idx === curIdx && st !== "completed";
+    const done = st === "completed" ? true : idx < finishedIdx;
+    node.classList.toggle("active", isCur);
+    node.classList.toggle("done", done && !isCur);
+    node.classList.toggle("error", isCur && (st === "failed" || st === "cancelled"));
+  });
+}
+
+function fmtResearchBlock(value) {
+  if (value == null || value === "") return "—";
+  return escHtml(typeof value === "string" ? value : JSON.stringify(value, null, 2));
+}
+
+function showResearchApproval(data, card) {
+  const el = $("#research-approval-card");
+  if (!el) return;
+  const runId = data.run_id || data.research_run_id || readResearchRunId();
+  const findings = data.worker_findings || data.findings || [];
+  const findingsText = Array.isArray(findings)
+    ? findings
+        .slice(0, 6)
+        .map((f, i) => `${i + 1}. ${typeof f === "string" ? f : f.summary || f.finding || JSON.stringify(f)}`)
+        .join("\n")
+    : findings;
+
+  el.classList.remove("hidden");
+  el.innerHTML = `
+    <div class="approval-header">
+      <span class="pill pill-amber">待人工审批</span>
+      <span class="badge-muted">Run ${escHtml(runId || "-")}</span>
+    </div>
+    <div class="approval-section">
+      <h4>研究计划（Plan）</h4>
+      <pre class="approval-pre">${fmtResearchBlock(data.plan)}</pre>
+    </div>
+    <div class="approval-section">
+      <h4>工作者发现（Worker Findings）</h4>
+      <pre class="approval-pre">${fmtResearchBlock(findingsText)}</pre>
+    </div>
+    <div class="approval-section">
+      <h4>批判核验（Critic Report）</h4>
+      <pre class="approval-pre">${fmtResearchBlock(data.critic_report || data.critique)}</pre>
+    </div>
+    <div class="approval-actions">
+      <button type="button" class="primary-btn approval-approve">批准生成报告</button>
+      <button type="button" class="ghost-btn approval-cancel">取消</button>
+      <span class="approval-loading badge-muted"></span>
+    </div>
+  `;
+  el.querySelector(".approval-approve").addEventListener("click", () => resumeResearch(runId, true));
+  el.querySelector(".approval-cancel").addEventListener("click", () => resumeResearch(runId, false));
+  state.activeResearchCard = card || state.activeResearchCard;
+}
+
+async function resumeResearch(runId, approved) {
+  const el = $("#research-approval-card");
+  if (!el || !runId) return;
+  const buttons = el.querySelectorAll("button");
+  const hint = el.querySelector(".approval-loading");
+  buttons.forEach((b) => (b.disabled = true));
+  if (hint) hint.textContent = approved ? "已批准，正在生成报告..." : "已取消，正在收敛...";
+  try {
+    const res = await fetch(`/api/research/${encodeURIComponent(runId)}/resume`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approved: !!approved, feedback: "" }),
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 404 ? "resume 接口尚未挂载（404）" : `HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    el.classList.add("hidden");
+    renderResearchProgress(data.current_node, data.status);
+    const status = String(data.status || "").toLowerCase();
+    if (!state.activeResearchCard) {
+      state.activeResearchCard = createAssistantCard();
+    }
+    if (RESEARCH_TERMINAL.includes(status)) {
+      clearResearchRunId();
+      renderResearchResult(data, state.activeResearchCard);
+    } else if (status === "waiting_approval") {
+      storeResearchRunId(runId);
+      showResearchApproval(data, state.activeResearchCard);
+    } else {
+      await pollResearchRun(runId, state.activeResearchCard, 0);
+    }
+  } catch (e) {
+    buttons.forEach((b) => (b.disabled = false));
+    if (hint) hint.textContent = `操作失败：${e.message}`;
+  }
+}
+
+function renderResearchResult(data, card) {
+  const el = card && card.answerEl;
+  if (!el) return;
+  const report = data.report || data.final_report || data.answer || data.synthesis || "";
+  const status = String(data.status || "").toLowerCase();
+  if (status === "cancelled") {
+    el.innerHTML = `<p style="color:#fbbf24;">深度研究已取消，未生成报告。</p>`;
+    return;
+  }
+  if (status === "failed") {
+    el.innerHTML = `<p style="color:#f87171;">深度研究失败：${escHtml(data.error || data.error_message || "未知错误")}</p>`;
+    return;
+  }
+  el.innerHTML = report ? renderMarkdown(String(report)) : `<p style="color:#94a3b8;">研究已结束，但未返回报告正文。</p>`;
+  if (card && card.metaEl) {
+    const critic = data.critic_report;
+    const coverage =
+      critic && typeof critic === "object" && critic.coverage != null
+        ? `<span>覆盖度: ${escHtml(critic.coverage)}</span>`
+        : "";
+    card.metaEl.innerHTML = `<span>Run: ${escHtml(data.run_id || "-")}</span><span>状态: ${escHtml(status || "-")}</span>${coverage}`;
+  }
+  if (card && card.traceSummary) {
+    card.traceSummary.textContent = `深度研究完成 · 状态 ${status || "completed"}`;
+  }
+}
+
+async function pollResearchRun(runId, card, attempt) {
+  const maxAttempts = 150;
+  for (let i = 0; i < maxAttempts; i++) {
+    await new Promise((r) => setTimeout(r, 1200));
+    let res;
+    try {
+      res = await fetch(`/api/research/${encodeURIComponent(runId)}`);
+    } catch (e) {
+      if (card) card.answerEl.innerHTML = `<p style="color:#f87171;">深度研究轮询失败：${escHtml(e.message)}</p>`;
+      return;
+    }
+    if (!res.ok) {
+      clearResearchRunId();
+      if (card) {
+        card.answerEl.innerHTML = `<p style="color:#f87171;">查询研究进度失败：${
+          res.status === 404 ? "接口尚未挂载（404）" : `HTTP ${res.status}`
+        }</p>`;
+      }
+      return;
+    }
+    const data = await res.json();
+    renderResearchProgress(data.current_node, data.status);
+    if (card && card.traceSummary) {
+      card.traceSummary.textContent = `深度研究 Run ${runId} · 当前节点 ${data.current_node || "-"} · 状态 ${data.status || "-"}`;
+    }
+    const status = String(data.status || "").toLowerCase();
+    if (status === "waiting_approval") {
+      storeResearchRunId(runId);
+      showResearchApproval(data, card);
+      return;
+    }
+    if (RESEARCH_TERMINAL.includes(status)) {
+      clearResearchRunId();
+      const approvalEl = $("#research-approval-card");
+      if (approvalEl) approvalEl.classList.add("hidden");
+      renderResearchResult(data, card);
+      return;
+    }
+  }
+  if (card) {
+    card.answerEl.innerHTML += `<p style="color:#fbbf24;">研究仍在后台运行，稍后刷新页面会自动恢复进度。</p>`;
+  }
+}
+
+async function sendDeepResearch(question) {
+  if (!question.trim() || state.streaming) return;
+  state.streaming = true;
+  $("#sendBtn").disabled = true;
+  appendUserBubble(question);
+  const card = createAssistantCard();
+  state.activeResearchCard = card;
+  card.traceSummary.textContent = "深度研究模式 · 正在启动多节点编排...";
+
+  try {
+    const res = await fetch("/api/research/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question,
+        domain: $("#domainSelect").value,
+        session_id: state.sessionId,
+        require_approval: true,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(
+        res.status === 404 ? "深度研究接口尚未挂载（404），请先使用普通问答" : `HTTP ${res.status}`
+      );
+    }
+    const data = await res.json();
+    const runId = data.run_id || data.research_run_id;
+    if (!runId) throw new Error("后端未返回 run_id");
+    storeResearchRunId(runId);
+    card.traceBox.classList.remove("hidden");
+    renderResearchProgress(data.current_node || "planner", data.status || "running");
+    const status = String(data.status || "").toLowerCase();
+    if (status === "waiting_approval") {
+      showResearchApproval(data, card);
+    } else if (RESEARCH_TERMINAL.includes(status)) {
+      clearResearchRunId();
+      renderResearchResult(data, card);
+    } else {
+      await pollResearchRun(runId, card, 0);
+    }
+  } catch (e) {
+    card.answerEl.innerHTML = `<p style="color:#f87171;">深度研究启动失败：${escHtml(e.message)}</p>`;
+    clearResearchRunId();
+  } finally {
+    state.streaming = false;
+    $("#sendBtn").disabled = false;
+    loadSessions();
+  }
+}
+
+async function restoreResearchRun() {
+  const runId = readResearchRunId();
+  if (!runId) return;
+  try {
+    const res = await fetch(`/api/research/${encodeURIComponent(runId)}`);
+    if (!res.ok) {
+      clearResearchRunId();
+      return;
+    }
+    const data = await res.json();
+    const status = String(data.status || "").toLowerCase();
+    if (RESEARCH_TERMINAL.includes(status)) {
+      clearResearchRunId();
+      return;
+    }
+    renderResearchProgress(data.current_node, data.status);
+    if (status === "waiting_approval") showResearchApproval(data, null);
+  } catch (e) {
+    /* 后端未挂载时静默降级，不影响普通问答 */
+  }
 }
 
 /* ---------- 事件绑定与初始化 ---------- */
@@ -983,7 +1366,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const q = $("#chatInput").value.trim();
     if (!q) return;
     $("#chatInput").value = "";
-    sendQuestion(q);
+    const deepToggle = $("#deep-research-toggle");
+    if (deepToggle && deepToggle.checked) {
+      sendDeepResearch(q);
+    } else {
+      sendQuestion(q);
+    }
   });
 
   $("#chatInput").addEventListener("keydown", (e) => {
@@ -1021,4 +1409,5 @@ document.addEventListener("DOMContentLoaded", () => {
   loadPlugins();
   loadHealth();
   loadSessions();
+  restoreResearchRun();
 });

@@ -10,6 +10,8 @@ from typing import Any, Dict, Optional, Set
 from src.core.agent import (
     AgentEngine,
     ConversationMemory,
+    DeepResearchWorkflow,
+    SQLiteCheckpointer,
     ToolRegistry,
     build_core_tools,
 )
@@ -106,6 +108,7 @@ class AppContainer:
             sqlite_store=self.sqlite_store,
             window_turns=self.settings.memory_window_turns,
         )
+        self.research_checkpointer = SQLiteCheckpointer(self.sqlite_store.db_path)
         # 上传入库写锁与进程级后台任务集合（统一在 close 时优雅取消）
         self.ingest_lock = asyncio.Lock()
         self.bg_tasks: Set[asyncio.Task[Any]] = set()
@@ -160,6 +163,32 @@ class AppContainer:
             bg_tasks=self.bg_tasks,
         )
 
+    def build_research_workflow(
+        self, domain: str = "general", mode: Optional[str] = None
+    ) -> DeepResearchWorkflow:
+        """按领域插件动态装配显式 StateGraph 深度研究工作流（复用同一份工具注册与断点库）。"""
+        plugin = self.get_plugin(domain)
+        effective_mode = (
+            mode
+            if mode is not None
+            else ("hybrid_rerank" if self.settings.use_rerank_default else "hybrid")
+        )
+        registry = ToolRegistry()
+        registry.register_many(
+            build_core_tools(
+                sqlite_store=self.sqlite_store,
+                hybrid_retriever=self.retriever,
+                default_mode=effective_mode,  # type: ignore[arg-type]
+                plugin=plugin,
+            )
+        )
+        registry.register_many(plugin.get_tools(self.sqlite_store, self.retriever))
+        return DeepResearchWorkflow(
+            llm_client=self.llm_client,
+            tool_registry=registry,
+            checkpointer=self.research_checkpointer,
+        )
+
     def build_pipeline(self, domain: str = "general") -> IngestionPipeline:
         plugin = self.get_plugin(domain)
         return IngestionPipeline(
@@ -204,5 +233,6 @@ class AppContainer:
             self.bg_tasks.clear()
         if hasattr(self.llm_client, "close"):
             await self.llm_client.close()
+        self.research_checkpointer.close()
         self.vector_store.close()
         self.sqlite_store.close()

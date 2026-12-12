@@ -46,3 +46,20 @@ class AsyncUploadResponse(BaseModel):
     file_name: str
     domain: str
     status: str
+
+
+class ResearchStartRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000, description="深度研究问题")
+    domain: str = Field(default="general", min_length=1, max_length=40, description="领域插件名称")
+    session_id: Optional[str] = Field(default=None, description="可选会话 ID")
+    mode: Optional[Literal["dense", "bm25", "hybrid", "hybrid_rerank"]] = Field(
+        default=None, description="检索模式（省略时遵循 USE_RERANK_DEFAULT 配置）"
+    )
+    require_approval: bool = Field(
+        default=True, description="是否在汇总生成最终报告前触发人工审批暂停"
+    )
+
+
+class ResearchResumeRequest(BaseModel):
+    approved: bool = Field(..., description="是否批准继续生成最终研报（False 为取消）")
+    feedback: str = Field(default="", max_length=2000, description="可选人工补充意见")

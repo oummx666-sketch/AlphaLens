@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+
+      - name: Gate 1 - core has zero domain coupling
+        run: python -m pytest -q tests/test_m51_hardening.py -k test_core_has_zero_domain_coupling
+
+      - name: Gate 2 - full unit test suite
+        run: python -m pytest -q
+
+      # Gate 3 退化为离线 Eval 冒烟：仓库暂无「无外部 Key 可跑」的端到端 eval 数据集测试，
+      # tests/test_eval_framework.py 覆盖检索指标与 Agent 目标评测器，全 Stub 零网络，故取其为冒烟基线。
+      - name: Gate 3 - offline eval smoke
+        run: python -m pytest -q tests/test_eval_framework.py

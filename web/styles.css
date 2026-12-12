@@ -521,6 +521,144 @@ select {
 .kpi-label { font-size: 12px; color: var(--text-muted); margin-bottom: 6px; }
 .kpi-value { font-size: 20px; font-weight: 700; font-family: var(--font-mono); color: #f8fafc; }
 
+/* 深度研究模式：节点流转进度与审批卡片 */
+.deep-toggle { padding: 0 10px; border-right: 1px solid var(--border); }
+.research-panel {
+  border-top: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.6);
+  padding: 10px 28px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.research-progress { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.research-node {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  min-width: 96px;
+  position: relative;
+  transition: all 0.2s ease;
+}
+.research-node strong { font-size: 12.5px; color: #cbd5e1; }
+.research-node::after {
+  content: "→";
+  position: absolute;
+  right: -13px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #475569;
+  font-size: 11px;
+}
+.research-node:last-child::after { content: ""; }
+.research-node.done { border-color: rgba(52, 211, 153, 0.5); color: var(--green); }
+.research-node.done strong { color: var(--green); }
+.research-node.active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+}
+.research-node.active strong { color: var(--accent); }
+.research-node.error { border-color: rgba(248, 113, 113, 0.6); color: var(--red); background: rgba(248, 113, 113, 0.1); }
+.research-node.error strong { color: var(--red); }
+
+.research-approval-card {
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.07);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.approval-header { display: flex; align-items: center; gap: 10px; }
+.approval-section h4 { font-size: 12.5px; color: var(--amber); margin-bottom: 4px; }
+.approval-pre {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.approval-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.approval-actions .primary-btn { padding: 7px 16px; }
+
+/* OTel 风格 Span 瀑布图 */
+.trace-waterfall { display: flex; flex-direction: column; gap: 6px; min-height: 40px; }
+.waterfall-row {
+  display: grid;
+  grid-template-columns: 250px 1fr 170px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.waterfall-label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.waterfall-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: #cbd5e1;
+}
+.kind-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+.waterfall-track {
+  position: relative;
+  height: 18px;
+  background: rgba(30, 41, 59, 0.7);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.waterfall-bar {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 4px;
+  min-width: 2px;
+}
+.waterfall-meta {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.span-kind-agent { background: rgba(56, 189, 248, 0.85); color: #082f49; }
+.span-kind-llm { background: rgba(129, 140, 248, 0.85); color: #1e1b4b; }
+.span-kind-tool { background: rgba(52, 211, 153, 0.85); color: #052e16; }
+.span-kind-retrieve { background: rgba(251, 191, 36, 0.85); color: #451a03; }
+.span-kind-grounding { background: rgba(244, 114, 182, 0.85); color: #500724; }
+.kind-badge.span-kind-agent { color: #082f49; }
+.kind-badge.span-kind-llm { color: #1e1b4b; }
+.kind-badge.span-kind-tool { color: #052e16; }
+.kind-badge.span-kind-retrieve { color: #451a03; }
+.kind-badge.span-kind-grounding { color: #500724; }
+tr.trace-row { cursor: pointer; }
+tr.trace-row.active td { background: rgba(56, 189, 248, 0.1); }
+
 @media (max-width: 960px) {
   .app-shell { grid-template-columns: 1fr; }
   .sidebar { display: none; }

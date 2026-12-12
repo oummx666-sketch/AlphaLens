@@ -120,6 +120,7 @@ class SQLiteStore:
                     status TEXT NOT NULL DEFAULT 'ok',
                     error_message TEXT,
                     grounding_json TEXT NOT NULL DEFAULT '{}',
+                    spans_json TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL
                 );
 
@@ -140,6 +141,7 @@ class SQLiteStore:
             self._ensure_column(
                 "traces", "grounding_json", "TEXT NOT NULL DEFAULT '{}'"
             )
+            self._ensure_column("traces", "spans_json", "TEXT NOT NULL DEFAULT '[]'")
             self._ensure_column(
                 "sessions", "summary_msg_count", "INTEGER NOT NULL DEFAULT 0"
             )
@@ -646,6 +648,7 @@ class SQLiteStore:
         status: str = "ok",
         error_message: Optional[str] = None,
         grounding: Optional[Dict[str, Any]] = None,
+        spans: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         with self._lock:
             self._conn.execute(
@@ -653,8 +656,8 @@ class SQLiteStore:
                 INSERT OR REPLACE INTO traces (
                     trace_id, session_id, question, rewritten_query, tool_steps_json,
                     total_latency_ms, ttft_ms, prompt_tokens, completion_tokens, total_tokens,
-                    status, error_message, grounding_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    status, error_message, grounding_json, spans_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     trace_id,
@@ -670,6 +673,7 @@ class SQLiteStore:
                     status,
                     error_message,
                     json.dumps(grounding or {}, ensure_ascii=False),
+                    json.dumps(spans or [], ensure_ascii=False),
                     _utc_now(),
                 ),
             )
@@ -685,8 +689,20 @@ class SQLiteStore:
                 d = dict(r)
                 d["tool_steps"] = json.loads(d.pop("tool_steps_json", "[]") or "[]")
                 d["grounding"] = json.loads(d.pop("grounding_json", "{}") or "{}")
+                d["spans"] = self._load_spans(d.pop("spans_json", None))
                 results.append(d)
             return results
+
+    @staticmethod
+    def _load_spans(raw: Optional[str]) -> List[Dict[str, Any]]:
+        """老库缺列 / 坏 JSON 一律降级为空列表，绝不阻断 Trace 读取。"""
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            return []
+        return parsed if isinstance(parsed, list) else []
 
     @staticmethod
     def _row_to_doc(row: sqlite3.Row) -> Dict[str, Any]:

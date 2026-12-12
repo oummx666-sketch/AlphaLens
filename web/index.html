@@ -92,7 +92,22 @@
           </div>
         </div>
 
+        <div id="research-panel" class="research-panel hidden">
+          <div class="research-progress" id="research-progress">
+            <div class="research-node" data-node="planner"><strong>Planner</strong><span>规划拆解</span></div>
+            <div class="research-node" data-node="workers"><strong>Workers</strong><span>并行取证</span></div>
+            <div class="research-node" data-node="critic"><strong>Critic</strong><span>反驳核验</span></div>
+            <div class="research-node" data-node="approval"><strong>Approval</strong><span>人工审批</span></div>
+            <div class="research-node" data-node="synthesizer"><strong>Synthesizer</strong><span>综合成稿</span></div>
+          </div>
+          <div id="research-approval-card" class="research-approval-card hidden"></div>
+        </div>
+
         <form id="chatForm" class="chat-input-bar">
+          <label class="checkbox-wrap deep-toggle" title="开启后走 Planner → Workers → Critic → 人工审批 → Synthesizer 多节点研究流">
+            <input type="checkbox" id="deep-research-toggle" />
+            <span>深度研究模式</span>
+          </label>
           <textarea
             id="chatInput"
             rows="2"
@@ -356,6 +371,14 @@
                 <tbody></tbody>
               </table>
             </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Span 瀑布图（OTel 风格）</h3>
+              <span id="traceWaterfallBadge" class="badge-muted">点击上方任一 Trace 行展开链路耗时瀑布</span>
+            </div>
+            <div id="trace-waterfall" class="trace-waterfall"></div>
           </div>
         </div>
       </section>

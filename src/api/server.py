@@ -22,7 +22,14 @@ from src.domains.registry import create_default_plugins
 from src.mcp import create_mcp_router
 
 from .deps import AppContainer
-from .schemas import AsyncUploadResponse, ChatRequest, HealthResponse, UploadResponse
+from .schemas import (
+    AsyncUploadResponse,
+    ChatRequest,
+    HealthResponse,
+    ResearchResumeRequest,
+    ResearchStartRequest,
+    UploadResponse,
+)
 
 # DeepSeek 公开估算费率（仅作前端成本观测参考，单位：元/百万 token）
 _EST_PROMPT_CNY_PER_M = 2.0
@@ -497,6 +504,68 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
 
     # ---------- 4.5 原生 MCP Streamable HTTP 路由（零领域耦合） ----------
     app.include_router(create_mcp_router(_ctx))
+
+    # ---------- 4.6 显式 StateGraph 深度研究工作流路由（Human-in-the-Loop） ----------
+    @app.post("/api/research/start")
+    async def start_research(req: ResearchStartRequest) -> Dict[str, Any]:
+        c = _ctx()
+        if req.domain not in c.plugins:
+            raise HTTPException(
+                status_code=400,
+                detail=f"不支持的领域插件 '{req.domain}'，可用插件: {list(c.plugins.keys())}",
+            )
+        workflow = c.build_research_workflow(domain=req.domain, mode=req.mode)
+        async with c.chat_semaphore:
+            try:
+                return await workflow.start(
+                    question=req.question,
+                    domain=req.domain,
+                    session_id=req.session_id,
+                    require_approval=req.require_approval,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/research/{run_id}/resume")
+    async def resume_research(
+        run_id: str, req: ResearchResumeRequest
+    ) -> Dict[str, Any]:
+        c = _ctx()
+        record = await _offload(c, c.research_checkpointer.load, run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail=f"研究运行不存在: {run_id}")
+        domain = str(record.get("domain") or "general")
+        if domain not in c.plugins:
+            domain = next(iter(c.plugins.keys()), "general")
+        workflow = c.build_research_workflow(domain=domain)
+        async with c.chat_semaphore:
+            try:
+                return await workflow.resume(
+                    run_id=run_id,
+                    approved=req.approved,
+                    feedback=req.feedback,
+                )
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except RuntimeError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/research/{run_id}")
+    async def get_research_state(run_id: str) -> Dict[str, Any]:
+        c = _ctx()
+        record = await _offload(c, c.research_checkpointer.load, run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail=f"研究运行不存在: {run_id}")
+        domain = str(record.get("domain") or "general")
+        if domain not in c.plugins:
+            domain = next(iter(c.plugins.keys()), "general")
+        workflow = c.build_research_workflow(domain=domain)
+        state = await _offload(c, workflow.get_state, run_id)
+        if state is None:
+            raise HTTPException(status_code=404, detail=f"研究运行不存在: {run_id}")
+        return state
 
     # ---------- 5. Trace 可观测性监控 ----------
     @app.get("/api/traces")
