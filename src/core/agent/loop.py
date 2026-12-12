@@ -363,7 +363,10 @@ class AgentEngine:
                         },
                     ) as tool_span:
                         out = await self.tool_registry.execute(tc.name, tc.arguments_json)
-                        tool_span.attrs["ok"] = bool(out[0].get("ok", True))
+                        ok_flag = bool(out[0].get("ok", True))
+                        tool_span.attrs["ok"] = ok_flag
+                        if not ok_flag:
+                            tool_span.status = "error"
                         return out
 
                 exec_tasks = [_run_tool(tc) for tc in resp.tool_calls]

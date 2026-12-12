@@ -326,3 +326,44 @@ def test_frontend_exposes_waterfall_and_deep_research_ui():
     for node in ("planner", "workers", "critic", "approval", "synthesizer"):
         assert f'data-node="{node}"' in html
     assert "waiting_approval" in js
+
+
+@pytest.mark.asyncio
+async def test_failed_tool_marks_span_status_error(tmp_path: Path):
+    """工具异常被 ToolRegistry 捕获返回 ok=False 时，对应 Span 状态必须标红为 error。"""
+    store = SQLiteStore(tmp_path / "err_tool.db")
+    registry = ToolRegistry()
+
+    async def _boom(_args: Dict[str, Any]) -> Dict[str, Any]:
+        raise RuntimeError("simulated tool crash")
+
+    registry.register(
+        ToolSpec("boom_tool", "故障工具", {"type": "object", "properties": {}}, _boom)
+    )
+
+    llm = _ScriptedLLM(
+        [
+            LLMResponse(
+                tool_calls=[ToolCallRequest("tc_err", "boom_tool", "{}")],
+                usage=TokenUsage(20, 10, 30),
+            ),
+            LLMResponse(content="工具异常，已如实说明。", usage=TokenUsage(20, 10, 30)),
+        ]
+    )
+
+    engine = AgentEngine(
+        llm_client=llm,  # type: ignore[arg-type]
+        tool_registry=registry,
+        memory=ConversationMemory(store),
+        sqlite_store=store,
+        max_steps=3,
+    )
+
+    try:
+        result = await engine.run("触发失败工具", session_id="s_err", domain="general")
+        tool_spans = [s for s in result.spans if s["name"] == "tool.boom_tool"]
+        assert len(tool_spans) == 1
+        assert tool_spans[0]["status"] == "error"
+        assert tool_spans[0]["attrs"]["ok"] is False
+    finally:
+        store.close()

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """轻量显式状态图与 SQLite 断点持久化（无第三方图框架依赖）。"""
 from __future__ import annotations
+import asyncio
 import inspect
 import json
 import sqlite3
@@ -116,6 +117,36 @@ class SQLiteCheckpointer:
                     (status, current_node, now, run_id),
                 )
             self.conn.commit()
+    def claim_for_resume(self, run_id: str) -> Dict[str, Any]:
+        """单条条件 SQL 原子抢占 waiting_approval -> resuming，防止并发双击重入。"""
+        now = datetime.now(timezone.utc).isoformat()
+        with self.lock:
+            cur = self.conn.execute(
+                """UPDATE workflow_checkpoints
+                SET status='resuming', updated_at=?
+                WHERE run_id=? AND status='waiting_approval'""",
+                (now, run_id),
+            )
+            self.conn.commit()
+            if cur.rowcount == 0:
+                existing = self.conn.execute(
+                    "SELECT status FROM workflow_checkpoints WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                if existing is None:
+                    raise KeyError(f"运行不存在: {run_id}")
+                raise RuntimeError(
+                    f"仅审批暂停中的运行可恢复，当前状态: {existing['status']}"
+                )
+            row = self.conn.execute(
+                "SELECT * FROM workflow_checkpoints WHERE run_id = ?", (run_id,)
+            ).fetchone()
+        assert row is not None
+        record = dict(row)
+        record["state"] = json.loads(record.pop("state_json"))
+        raw_interrupt = record.pop("interrupt_json")
+        record["interrupt"] = json.loads(raw_interrupt) if raw_interrupt else None
+        return record
     def close(self) -> None:
         with self.lock:
             self.conn.close()
@@ -171,11 +202,7 @@ class CompiledGraph:
     async def aresume(self, run_id: str, updates: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         if not run_id or not run_id.strip():
             raise ValueError("run_id 不能为空")
-        record = self.checkpointer.load(run_id)
-        if record is None:
-            raise KeyError(f"运行不存在: {run_id}")
-        if record["status"] != "waiting_approval":
-            raise RuntimeError(f"仅审批暂停中的运行可恢复，当前状态: {record['status']}")
+        record = await asyncio.to_thread(self.checkpointer.claim_for_resume, run_id)
         state = dict(record["state"])
         state.update(updates or {})
         return await self._run(
@@ -189,15 +216,24 @@ class CompiledGraph:
         self, run_id: str, state: State, session_id: str, domain: str, node_name: str
     ) -> Dict[str, Any]:
         steps = 0
+        await asyncio.to_thread(
+            self.checkpointer.save,
+            run_id,
+            session_id=session_id,
+            domain=domain,
+            status="running",
+            current_node=node_name,
+            state=state,
+        )
         while node_name:
             if steps >= self.graph.max_steps:
-                return self._finish(
+                return await self._finish(
                     run_id, session_id, domain, "failed", node_name, state,
                     error=f"超过图最大执行步数: {self.graph.max_steps}",
                 )
             handler = self.graph.nodes.get(node_name)
             if handler is None:
-                return self._finish(
+                return await self._finish(
                     run_id, session_id, domain, "failed", node_name, state,
                     error=f"未知节点: {node_name}",
                 )
@@ -215,33 +251,52 @@ class CompiledGraph:
                 if next_node is not None and next_node not in self.graph.nodes:
                     raise ValueError(f"条件边返回未知节点: {next_node}")
             except Interrupt as pause:
-                self.checkpointer.save(
-                    run_id, session_id=session_id, domain=domain,
-                    status="waiting_approval", current_node=pause.next_node,
-                    state=state, interrupt=pause.payload,
+                await asyncio.to_thread(
+                    self.checkpointer.save,
+                    run_id,
+                    session_id=session_id,
+                    domain=domain,
+                    status="waiting_approval",
+                    current_node=pause.next_node,
+                    state=state,
+                    interrupt=pause.payload,
                 )
                 return self._response(
                     run_id, "waiting_approval", pause.next_node, state, pause.payload
                 )
             except Exception as exc:
-                return self._finish(
+                return await self._finish(
                     run_id, session_id, domain, "failed", node_name, state,
                     error=f"{type(exc).__name__}: {exc}",
                 )
             if next_node is None:
                 status = "cancelled" if state.get("cancelled") else "completed"
-                return self._finish(
+                return await self._finish(
                     run_id, session_id, domain, status, node_name, state
                 )
+            await asyncio.to_thread(
+                self.checkpointer.save,
+                run_id,
+                session_id=session_id,
+                domain=domain,
+                status="running",
+                current_node=next_node,
+                state=state,
+            )
             node_name = next_node
         raise AssertionError("unreachable")
-    def _finish(self, run_id: str, session_id: str, domain: str, status: str,
-                node: str, state: State, error: str = "") -> Dict[str, Any]:
+    async def _finish(self, run_id: str, session_id: str, domain: str, status: str,
+                      node: str, state: State, error: str = "") -> Dict[str, Any]:
         if error:
             state["error"] = error
-        self.checkpointer.save(
-            run_id, session_id=session_id, domain=domain, status=status,
-            current_node=node, state=state,
+        await asyncio.to_thread(
+            self.checkpointer.save,
+            run_id,
+            session_id=session_id,
+            domain=domain,
+            status=status,
+            current_node=node,
+            state=state,
         )
         response = self._response(run_id, status, node, state)
         if error:

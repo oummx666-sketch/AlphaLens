@@ -48,9 +48,9 @@ class _StubResearchLLM:
             payload = {
                 "tasks": [
                     {
-                        "query": "列出当前知识库文档",
-                        "tool": "list_documents",
-                        "arguments": {},
+                        "query": "核验基数计算",
+                        "tool": "python_calculator",
+                        "arguments": {"expression": "50 * 2"},
                     },
                     {
                         "query": "校验基础指标计算",

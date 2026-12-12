@@ -40,6 +40,30 @@ def _source_key(source: Dict[str, Any]) -> str:
     )
 
 
+_COLLECTION_KEYS = ("snippets", "rows", "items", "documents", "pages")
+
+
+def _has_substantive_evidence(finding: Optional[Dict[str, Any]]) -> bool:
+    """校验 worker 结果不仅 ok=True，而且确实返回了非空实质数据（拦住 0 命中假阳性）。"""
+    if not finding or not finding.get("ok"):
+        return False
+    result = finding.get("result")
+    if not isinstance(result, dict) or not result:
+        return False
+    payload = {k: v for k, v in result.items() if k != "ok" and not k.startswith("_")}
+    if not payload:
+        return False
+    collection_vals = [payload[k] for k in _COLLECTION_KEYS if k in payload and isinstance(payload[k], list)]
+    if collection_vals and not any(len(lst) > 0 for lst in collection_vals):
+        # 例如 {"ok": True, "snippets": [], "total": 0} 属于空检索，需触发 Critic 补充重查
+        non_meta = {
+            k: v for k, v in payload.items()
+            if k not in _COLLECTION_KEYS and k not in ("total", "count", "mode", "domain", "degraded")
+        }
+        return any(bool(v) for v in non_meta.values())
+    return True
+
+
 class DeepResearchWorkflow:
     """Planner → Parallel Workers → Critic → Approval → Synthesizer。"""
 
@@ -222,20 +246,32 @@ class DeepResearchWorkflow:
             for item in state.get("worker_findings", [])
             if item.get("task_id") in {task["id"] for task in tasks}
         }
-        covered = sum(
-            1
+        missing_task_ids = [
+            task["id"]
             for task in tasks
-            if latest.get(task["id"], {}).get("ok")
-            and latest[task["id"]].get("result")
-        )
+            if not _has_substantive_evidence(latest.get(task["id"]))
+        ]
+        covered = len(tasks) - len(missing_task_ids)
         coverage = round(covered / len(tasks), 4) if tasks else 0.0
-        draft = "\n".join(
-            json.dumps(latest[task["id"]]["result"], ensure_ascii=False, default=str)
-            for task in tasks
-            if task["id"] in latest
-        )
-        grounding = verify_answer_grounding(draft, state.get("evidence_texts", []))
-        passed = coverage == 1.0 and grounding.unsupported_rate == 0.0
+
+        # 不再用工具结果自证工具结果；仅在已有待核验草稿时执行 grounding，否则明确延后至 Synthesizer 答案级核验
+        draft_answer = str(state.get("draft_answer") or "").strip()
+        if draft_answer:
+            grounding_dict = verify_answer_grounding(
+                draft_answer, state.get("evidence_texts", [])
+            ).to_dict()
+            grounding_ok = grounding_dict["unsupported_rate"] == 0.0
+        else:
+            grounding_dict = {
+                "stage": "deferred_to_synthesizer",
+                "total_numbers": 0,
+                "grounded_numbers": 0,
+                "unsupported_numbers": [],
+                "unsupported_rate": 0.0,
+            }
+            grounding_ok = True
+
+        passed = coverage == 1.0 and grounding_ok
         retries = int(state.get("retry_count", 0))
         will_retry = not passed and retries < self.max_critic_retries
         previous_queries = state.get("critic_report", {}).get("supplemental_queries", [])
@@ -244,7 +280,8 @@ class DeepResearchWorkflow:
             "coverage": coverage,
             "covered_tasks": covered,
             "total_tasks": len(tasks),
-            "grounding": grounding.to_dict(),
+            "missing_tasks": missing_task_ids,
+            "grounding": grounding_dict,
             "retry_count": retries,
             "will_retry": will_retry,
             "supplemental_queries": list(previous_queries) if retries else [],
@@ -260,7 +297,9 @@ class DeepResearchWorkflow:
     def _supplemental_tasks(
         tasks: List[Dict[str, Any]], latest: Dict[str, Any], retry: int
     ) -> List[Dict[str, Any]]:
-        targets = [task for task in tasks if not latest.get(task["id"], {}).get("ok")]
+        targets = [
+            task for task in tasks if not _has_substantive_evidence(latest.get(task["id"]))
+        ]
         if not targets:
             targets = tasks
         output: List[Dict[str, Any]] = []
@@ -328,7 +367,9 @@ class DeepResearchWorkflow:
         grounding = verify_answer_grounding(answer, state.get("evidence_texts", []))
         return {"answer": answer, "grounding": grounding.to_dict()}
 
-    def _public_result(self, result: Dict[str, Any]) -> Dict[str, Any]:
+    @staticmethod
+    def format_public_result(result: Dict[str, Any]) -> Dict[str, Any]:
+        """纯函数格式化断点/运行结果为对外公开响应，供 API 只读查询零开销复用。"""
         state = result.get("state") or {}
         output = {
             "run_id": result["run_id"],
@@ -351,3 +392,6 @@ class DeepResearchWorkflow:
         if result.get("error"):
             output["error"] = result["error"]
         return output
+
+    def _public_result(self, result: Dict[str, Any]) -> Dict[str, Any]:
+        return self.format_public_result(result)

@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
+from src.core.agent import DeepResearchWorkflow
 from src.core.config import PROJECT_ROOT, get_settings
 from src.domains.registry import create_default_plugins
 from src.mcp import create_mcp_router
@@ -558,14 +559,7 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         record = await _offload(c, c.research_checkpointer.load, run_id)
         if record is None:
             raise HTTPException(status_code=404, detail=f"研究运行不存在: {run_id}")
-        domain = str(record.get("domain") or "general")
-        if domain not in c.plugins:
-            domain = next(iter(c.plugins.keys()), "general")
-        workflow = c.build_research_workflow(domain=domain)
-        state = await _offload(c, workflow.get_state, run_id)
-        if state is None:
-            raise HTTPException(status_code=404, detail=f"研究运行不存在: {run_id}")
-        return state
+        return DeepResearchWorkflow.format_public_result(record)
 
     # ---------- 5. Trace 可观测性监控 ----------
     @app.get("/api/traces")
