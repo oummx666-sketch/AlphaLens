@@ -1,0 +1,47 @@
+{
+  "label": "after",
+  "generated_at": "2026-12-13 02:32:54",
+  "config": {
+    "concurrency": 30,
+    "total_requests": 240,
+    "request_kinds": [
+      "health",
+      "plugins",
+      "stats",
+      "sessions",
+      "documents",
+      "traces",
+      "job",
+      "chat"
+    ],
+    "io_latency_ms_per_sync_call": 5.0,
+    "loop_lag_sample_interval_ms": 5.0,
+    "transport": "httpx.ASGITransport (in-process ASGI)",
+    "sqlite": "temp file (WAL off, threading.RLock)",
+    "vector_store": "qdrant-client :memory:",
+    "embedder": "DummyEmbedder(4d)",
+    "llm": "StubLLM (no network, no tool calls)"
+  },
+  "throughput": {
+    "wall_time_sec": 0.677,
+    "rps": 354.72,
+    "succeeded": 240,
+    "failed": 0,
+    "failure_samples": []
+  },
+  "event_loop_lag_ms": {
+    "p50": 0.0,
+    "p95": 11.0,
+    "p99": 26.0,
+    "mean": 1.94,
+    "max": 42.0,
+    "samples": 267
+  },
+  "endpoint_latency_ms": {
+    "p50": 44.2,
+    "p95": 231.17,
+    "p99": 260.31,
+    "mean": 70.66,
+    "max": 281.68
+  }
+}

@@ -191,7 +191,10 @@ class AgentEngine:
         t0 = time.perf_counter()
         trace_id = f"tr_{uuid.uuid4().hex[:12]}"
         sid = (session_id or "").strip() or f"sess_{uuid.uuid4().hex[:10]}"
-        self.sqlite_store.ensure_session(sid, title=question[:60], domain=domain)
+        # 同步 SQLite 写入下沉线程池，避免问答会话建档卡住事件循环
+        await asyncio.to_thread(
+            self.sqlite_store.ensure_session, sid, title=question[:60], domain=domain
+        )
 
         total_usage = TokenUsage()
         tool_steps: List[ToolStep] = []
@@ -204,7 +207,7 @@ class AgentEngine:
 
         try:
             # 1. 加载多轮上下文；默认由历史 messages 自然完成指代消解，仅在显式开启时执行额外 Query 改写
-            mem_ctx = self.memory.load_context(sid)
+            mem_ctx = await asyncio.to_thread(self.memory.load_context, sid)
             rewritten_query = question.strip()
             if self.enable_query_rewrite and not mem_ctx.is_empty():
                 rewritten_query, rw_usage = await self.memory.rewrite_query(
@@ -409,15 +412,19 @@ class AgentEngine:
             ).to_dict()
 
             # 4. 持久化多轮会话与全链路 Trace（含真实 TTFT 与答案级数字核验）
-            self.sqlite_store.append_message(sid, "user", question.strip())
-            self.sqlite_store.append_message(
+            await asyncio.to_thread(
+                self.sqlite_store.append_message, sid, "user", question.strip()
+            )
+            await asyncio.to_thread(
+                self.sqlite_store.append_message,
                 sid,
                 "assistant",
                 final_answer,
                 tool_calls=[asdict(s) for s in tool_steps],
                 sources=sources_list,
             )
-            self.sqlite_store.save_trace(
+            await asyncio.to_thread(
+                self.sqlite_store.save_trace,
                 trace_id=trace_id,
                 session_id=sid,
                 question=question.strip(),
@@ -451,7 +458,8 @@ class AgentEngine:
             self._schedule_summary_compression(sid)
         except Exception as exc:
             total_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            self.sqlite_store.save_trace(
+            await asyncio.to_thread(
+                self.sqlite_store.save_trace,
                 trace_id=trace_id,
                 session_id=sid,
                 question=question.strip(),

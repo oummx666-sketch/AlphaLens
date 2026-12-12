@@ -272,7 +272,7 @@ def _build_aligned_header_labels(header_rows: List[List[str]]) -> Tuple[List[str
         last_group = ""
         for c_idx in range(1, max_cols):
             cell = grid[r_idx][c_idx]
-            if cell and "人民币" not in cell and "人民幣" not in cell and cell != "报告期":
+            if cell and "人民币" not in cell and "人民幣" not in cell and cell not in ("报告期", "報告期", "项目", "項目"):
                 last_group = cell
             elif not cell and last_group:
                 has_child = any(
@@ -287,7 +287,7 @@ def _build_aligned_header_labels(header_rows: List[List[str]]) -> Tuple[List[str
         parts: List[str] = []
         for r in grid:
             cell = r[c_idx]
-            if cell and "人民币" not in cell and "人民幣" not in cell and cell != "报告期":
+            if cell and "人民币" not in cell and "人民幣" not in cell and cell not in ("报告期", "報告期", "项目", "項目"):
                 if not parts or parts[-1] != cell:
                     parts.append(cell)
         merged = " ".join(parts).strip()

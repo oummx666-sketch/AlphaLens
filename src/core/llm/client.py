@@ -23,6 +23,8 @@ from openai import (
 )
 from pydantic import BaseModel
 
+from .circuit_breaker import AsyncCircuitBreaker, CircuitOpenError, _Permit
+
 TModel = TypeVar("TModel", bound=BaseModel)
 
 
@@ -63,8 +65,17 @@ def _is_retryable(exc: Exception) -> bool:
     return False
 
 
+def _is_breaker_failure(exc: BaseException) -> bool:
+    """只有基础设施类故障才计入熔断；4xx 业务错与熔断器自身拒绝都不算。"""
+    if isinstance(exc, (CircuitOpenError, asyncio.CancelledError, GeneratorExit)):
+        return False
+    if isinstance(exc, Exception):
+        return _is_retryable(exc)
+    return False
+
+
 class LLMClient:
-    """异步 OpenAI 兼容 LLM 客户端。"""
+    """异步 OpenAI 兼容 LLM 客户端（内置三态异步熔断器 + 指数退避重试）。"""
 
     def __init__(
         self,
@@ -74,6 +85,11 @@ class LLMClient:
         timeout: float = 120.0,
         max_retries: int = 3,
         client: Optional[AsyncOpenAI] = None,
+        circuit_breaker: Optional[AsyncCircuitBreaker] = None,
+        circuit_failure_threshold: int = 5,
+        circuit_recovery_timeout_sec: float = 30.0,
+        circuit_half_open_max_calls: int = 1,
+        max_concurrency: int = 8,
     ) -> None:
         self.api_key = api_key
         self.base_url = base_url
@@ -81,6 +97,18 @@ class LLMClient:
         self.timeout = timeout
         self.max_retries = max_retries
         self._client = client
+        self.circuit_breaker = circuit_breaker or AsyncCircuitBreaker(
+            name="llm",
+            failure_threshold=circuit_failure_threshold,
+            recovery_timeout_sec=circuit_recovery_timeout_sec,
+            half_open_max_calls=circuit_half_open_max_calls,
+            max_concurrency=max_concurrency,
+            failure_predicate=_is_breaker_failure,
+        )
+
+    def circuit_breaker_snapshot(self) -> Dict[str, Any]:
+        """供 /api/health 与 /api/stats 暴露的熔断器状态快照。"""
+        return self.circuit_breaker.snapshot()
 
     def _get_client(self) -> AsyncOpenAI:
         if self._client is None:
@@ -130,7 +158,9 @@ class LLMClient:
         for attempt in range(self.max_retries):
             t0 = time.perf_counter()
             try:
-                resp = await client.chat.completions.create(**kwargs)
+                # 熔断打开时在此快速失败（CircuitOpenError 不重试、不计费）
+                async with self.circuit_breaker.guard():
+                    resp = await client.chat.completions.create(**kwargs)
                 latency_ms = (time.perf_counter() - t0) * 1000.0
                 choice = resp.choices[0]
                 msg = choice.message
@@ -160,6 +190,8 @@ class LLMClient:
                     model=getattr(resp, "model", target_model) or target_model,
                     finish_reason=getattr(choice, "finish_reason", "") or "",
                 )
+            except CircuitOpenError:
+                raise
             except Exception as exc:
                 last_exc = exc
                 if not _is_retryable(exc) or attempt >= self.max_retries - 1:
@@ -223,7 +255,10 @@ class LLMClient:
         for attempt in range(self.max_retries):
             t0 = time.perf_counter()
             emitted_any = False
+            permit: Optional[_Permit] = None
             try:
+                # 与 chat 共用同一熔断门：打开时直接快速失败，绝不建立流式连接
+                permit = await self.circuit_breaker.acquire()
                 try:
                     stream = await client.chat.completions.create(**kwargs)
                 except APIStatusError as exc:
@@ -303,13 +338,21 @@ class LLMClient:
                         finish_reason=finish_reason,
                     ),
                 }
+                self.circuit_breaker.record_success(permit)
                 return
+            except CircuitOpenError:
+                raise
             except Exception as exc:
                 last_exc = exc
+                if permit is not None:
+                    self.circuit_breaker.record_failure(permit, exc)
                 # 一旦已经向客户端吐出正文 token，不能重试以免重复输出
                 if emitted_any or not _is_retryable(exc) or attempt >= self.max_retries - 1:
                     raise
                 await asyncio.sleep(2 ** attempt)
+            finally:
+                if permit is not None:
+                    self.circuit_breaker.release(permit)
 
         assert last_exc is not None
         raise last_exc

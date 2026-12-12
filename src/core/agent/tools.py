@@ -145,7 +145,12 @@ def build_core_tools(
         auto_filters: Dict[str, Any] = {}
         if not explicit_biz_filters and plugin is not None:
             try:
-                raw_auto = plugin.extract_query_filters(query, sqlite_store) or {}
+                raw_auto = (
+                    await asyncio.to_thread(
+                        plugin.extract_query_filters, query, sqlite_store
+                    )
+                    or {}
+                )
                 auto_filters = {
                     k: v
                     for k, v in raw_auto.items()
@@ -240,7 +245,9 @@ def build_core_tools(
         return res
 
     async def _handle_list_documents(args: Dict[str, Any]) -> Dict[str, Any]:
-        docs = sqlite_store.list_documents(only_indexed=True, domain=domain_scope)
+        docs = await asyncio.to_thread(
+            sqlite_store.list_documents, only_indexed=True, domain=domain_scope
+        )
         limit = max(1, min(int(args.get("limit", 100)), 200))
         items: List[Dict[str, Any]] = []
         for d in docs[:limit]:
@@ -279,7 +286,7 @@ def build_core_tools(
         if end_page - start_page > 2:
             end_page = start_page + 2
 
-        doc = sqlite_store.get_document_by_id(doc_id)
+        doc = await asyncio.to_thread(sqlite_store.get_document_by_id, doc_id)
         if not doc or doc.get("status") != "indexed":
             return {"ok": False, "error": f"未找到已索引文档: {doc_id}"}
         if domain_scope and doc.get("domain") != domain_scope:
@@ -288,7 +295,9 @@ def build_core_tools(
                 "error": f"越权拦截：文档 {doc_id} 不属于当前工作区领域（{domain_scope}）",
             }
 
-        chunks = sqlite_store.get_page_chunks(doc_id, start_page, end_page)
+        chunks = await asyncio.to_thread(
+            sqlite_store.get_page_chunks, doc_id, start_page, end_page
+        )
         if not chunks:
             return {
                 "ok": False,

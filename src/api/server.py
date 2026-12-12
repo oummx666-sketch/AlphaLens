@@ -9,15 +9,17 @@ import shutil
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, AsyncIterator, Dict, List, Optional, Set
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Set, TypeVar
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import Field
 
 from src.core.config import PROJECT_ROOT, get_settings
 from src.domains.registry import create_default_plugins
+from src.mcp import create_mcp_router
 
 from .deps import AppContainer
 from .schemas import AsyncUploadResponse, ChatRequest, HealthResponse, UploadResponse
@@ -25,6 +27,26 @@ from .schemas import AsyncUploadResponse, ChatRequest, HealthResponse, UploadRes
 # DeepSeek 公开估算费率（仅作前端成本观测参考，单位：元/百万 token）
 _EST_PROMPT_CNY_PER_M = 2.0
 _EST_COMPLETION_CNY_PER_M = 8.0
+
+T = TypeVar("T")
+
+
+class HealthResponseWithBreaker(HealthResponse):
+    """向前兼容的健康检查响应：只在原字段基础上追加熔断器快照（不改、不删任何旧字段）。"""
+
+    llm_circuit_breaker: Dict[str, Any] = Field(default_factory=dict)
+
+
+async def _offload(
+    c: AppContainer, func: Callable[..., T], /, *args: Any, **kwargs: Any
+) -> T:
+    """把同步阻塞调用（SQLite 查询、Qdrant 往返、磁盘写）下沉线程池，并受容器级信号量保护。
+
+    FastAPI 的 async 路由若直接调用同步阻塞函数，会独占事件循环导致所有并发请求排队；
+    统一经 asyncio.to_thread 下沉后，事件循环只做调度，p95 卡顿随之消失。
+    """
+    async with c.io_semaphore:
+        return await asyncio.to_thread(func, *args, **kwargs)
 
 
 def _safe_filename(name: str) -> str:
@@ -50,31 +72,42 @@ def _estimate_cost_cny(prompt_tokens: int, completion_tokens: int) -> float:
 async def _save_upload_with_limit(
     file: UploadFile, dest_path: Path, max_bytes: int
 ) -> int:
-    """流式分块落盘并严格执行体积上限，避免超大上传把整个文件读爆内存。"""
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    """流式分块落盘并严格执行体积上限，避免超大上传把整个文件读爆内存。
+
+    读 socket 用 await，写磁盘用 asyncio.to_thread：大文件落盘不会卡住事件循环。
+    """
+    await asyncio.to_thread(dest_path.parent.mkdir, parents=True, exist_ok=True)
     tmp_path = dest_path.with_suffix(dest_path.suffix + f".{uuid.uuid4().hex[:8]}.part")
     total = 0
+    out: Optional[Any] = None
     try:
-        with open(tmp_path, "wb") as out:
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > max_bytes:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"上传文件超过上限（最大允许 {max_bytes // (1024 * 1024)} MB）",
-                    )
-                out.write(chunk)
+        out = await asyncio.to_thread(open, tmp_path, "wb")
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"上传文件超过上限（最大允许 {max_bytes // (1024 * 1024)} MB）",
+                )
+            await asyncio.to_thread(out.write, chunk)
+        await asyncio.to_thread(out.close)
+        out = None
         if total == 0:
             raise HTTPException(status_code=400, detail="上传文件为空")
-        tmp_path.replace(dest_path)
+        await asyncio.to_thread(tmp_path.replace, dest_path)
         return total
     except Exception:
-        if tmp_path.exists():
+        if out is not None:
             try:
-                tmp_path.unlink()
+                await asyncio.to_thread(out.close)
+            except Exception:
+                pass
+        if await asyncio.to_thread(tmp_path.exists):
+            try:
+                await asyncio.to_thread(tmp_path.unlink)
             except OSError:
                 pass
         raise
@@ -125,25 +158,26 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             state_holder["container"] = AppContainer()
         return state_holder["container"]
 
-    @app.get("/api/health", response_model=HealthResponse)
-    async def health() -> HealthResponse:
+    @app.get("/api/health", response_model=HealthResponseWithBreaker)
+    async def health() -> HealthResponseWithBreaker:
         c = _ctx()
-        st = c.sqlite_store.get_stats()
-        return HealthResponse(
+        st = await _offload(c, c.sqlite_store.get_stats)
+        return HealthResponseWithBreaker(
             status="ok",
             llm_model=c.settings.llm_model,
             embedding_provider=c.settings.embedding_provider,
             embedding_model=c.embedder.model_name,
             documents=st["documents"],
             searchable_chunks=st["searchable_chunks"],
-            qdrant_points=c.vector_store.count(),
+            qdrant_points=await _offload(c, c.vector_store.count),
             plugins=list(c.plugins.keys()),
+            llm_circuit_breaker=c.llm_circuit_breaker_snapshot(),
         )
 
     @app.get("/api/plugins")
     async def list_plugins() -> Dict[str, Any]:
         c = _ctx()
-        all_indexed = c.sqlite_store.list_documents(only_indexed=True)
+        all_indexed = await _offload(c, c.sqlite_store.list_documents, only_indexed=True)
         counts_by_domain: Dict[str, int] = {}
         for d in all_indexed:
             dom = str(d.get("domain") or "general")
@@ -164,9 +198,9 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     @app.get("/api/stats")
     async def get_stats() -> Dict[str, Any]:
         c = _ctx()
-        st = c.sqlite_store.get_stats()
-        traces = c.sqlite_store.list_traces(limit=500)
-        sessions = c.sqlite_store.list_sessions(limit=500)
+        st = await _offload(c, c.sqlite_store.get_stats)
+        traces = await _offload(c, c.sqlite_store.list_traces, limit=500)
+        sessions = await _offload(c, c.sqlite_store.list_sessions, limit=500)
         ok_traces = [t for t in traces if t["status"] == "ok"]
         latencies = sorted(float(t["total_latency_ms"]) for t in traces)
         ttfts = sorted(
@@ -198,12 +232,13 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             if grounding_rates
             else 0.0
         )
+        qdrant_points = await _offload(c, c.vector_store.count)
         return {
             "documents": st["documents"],
             "total_chunks": st["total_chunks"],
             "chunks_by_type": st["chunks_by_type"],
             "searchable_chunks": st["searchable_chunks"],
-            "qdrant_points": c.vector_store.count(),
+            "qdrant_points": qdrant_points,
             "sessions": len(sessions),
             "traces_total": len(traces),
             "traces_success_rate": round(len(ok_traces) * 100.0 / len(traces), 1)
@@ -221,6 +256,7 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             "llm_model": c.settings.llm_model,
             "embedding_provider": c.settings.embedding_provider,
             "embedding_model": c.embedder.model_name,
+            "llm_circuit_breaker": c.llm_circuit_breaker_snapshot(),
         }
 
     # ---------- 1. 真流式 SSE 多步 Agent 问答 ----------
@@ -232,24 +268,26 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
                 status_code=400,
                 detail=f"不支持的领域插件 '{req.domain}'，可用插件: {list(c.plugins.keys())}",
             )
-        agent = c.build_agent(domain=req.domain, mode=req.mode)
+        agent = await asyncio.to_thread(c.build_agent, domain=req.domain, mode=req.mode)
 
         async def _event_generator() -> AsyncIterator[str]:
             emitted_error = False
-            try:
-                async for ev in agent.run_stream(
-                    req.question, session_id=req.session_id, domain=req.domain
-                ):
-                    etype = str(ev.get("event", "message"))
-                    if etype == "error":
-                        emitted_error = True
-                    yield _format_sse(etype, ev)
-            except Exception as exc:
-                if not emitted_error:
-                    yield _format_sse(
-                        "error",
-                        {"event": "error", "message": f"{type(exc).__name__}: {exc}"},
-                    )
+            # 整轮问答受并发信号量保护，防止突发流量打爆 LLM 配额与线程池
+            async with c.chat_semaphore:
+                try:
+                    async for ev in agent.run_stream(
+                        req.question, session_id=req.session_id, domain=req.domain
+                    ):
+                        etype = str(ev.get("event", "message"))
+                        if etype == "error":
+                            emitted_error = True
+                        yield _format_sse(etype, ev)
+                except Exception as exc:
+                    if not emitted_error:
+                        yield _format_sse(
+                            "error",
+                            {"event": "error", "message": f"{type(exc).__name__}: {exc}"},
+                        )
 
         return StreamingResponse(
             _event_generator(),
@@ -271,15 +309,19 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         dom = (domain or "").strip().lower() or None
         if dom == "all":
             dom = None
-        return {"sessions": c.sqlite_store.list_sessions(limit=limit, domain=dom)}
+        return {
+            "sessions": await _offload(
+                c, c.sqlite_store.list_sessions, limit=limit, domain=dom
+            )
+        }
 
     @app.get("/api/sessions/{session_id}/messages")
     async def get_session_messages(session_id: str) -> Dict[str, Any]:
         c = _ctx()
-        sess = c.sqlite_store.get_session(session_id)
+        sess = await _offload(c, c.sqlite_store.get_session, session_id)
         if not sess:
             raise HTTPException(status_code=404, detail="会话不存在")
-        msgs = c.sqlite_store.get_messages(session_id)
+        msgs = await _offload(c, c.sqlite_store.get_messages, session_id)
         return {"session": sess, "messages": msgs}
 
     # ---------- 3. 文档知识库与非阻塞增量入库（支持同步等待与后台任务两种模式） ----------
@@ -292,7 +334,9 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         dom = (domain or "").strip().lower() or None
         if dom == "all":
             dom = None
-        docs = c.sqlite_store.list_documents(only_indexed=not include_failed, domain=dom)
+        docs = await _offload(
+            c, c.sqlite_store.list_documents, only_indexed=not include_failed, domain=dom
+        )
         return {"total": len(docs), "domain": dom or "all", "documents": docs}
 
     @app.delete("/api/documents/{doc_id}")
@@ -400,19 +444,25 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         max_bytes = max(1, int(c.settings.max_upload_mb)) * 1024 * 1024
         await _save_upload_with_limit(file, dest_path, max_bytes)
 
-        c.sqlite_store.create_ingest_job(job_id, safe_name, domain)
+        await _offload(c, c.sqlite_store.create_ingest_job, job_id, safe_name, domain)
 
         async def _bg_worker() -> None:
-            c.sqlite_store.update_ingest_job(job_id, status="running")
+            await _offload(c, c.sqlite_store.update_ingest_job, job_id, status="running")
             try:
                 resp = await _run_ingest_pipeline(
                     c, dest_path, domain, force, skip_structured
                 )
-                c.sqlite_store.update_ingest_job(
-                    job_id, status="done", result=resp.model_dump()
+                await _offload(
+                    c,
+                    c.sqlite_store.update_ingest_job,
+                    job_id,
+                    status="done",
+                    result=resp.model_dump(),
                 )
             except Exception as exc:
-                c.sqlite_store.update_ingest_job(
+                await _offload(
+                    c,
+                    c.sqlite_store.update_ingest_job,
                     job_id,
                     status="failed",
                     error_message=f"{type(exc).__name__}: {exc}",
@@ -433,7 +483,7 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     @app.get("/api/jobs/{job_id}")
     async def get_ingest_job(job_id: str) -> Dict[str, Any]:
         c = _ctx()
-        job = c.sqlite_store.get_ingest_job(job_id)
+        job = await _offload(c, c.sqlite_store.get_ingest_job, job_id)
         if not job:
             raise HTTPException(status_code=404, detail="入库任务不存在")
         return job
@@ -445,11 +495,14 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     for plugin in route_plugins.values():
         plugin.register_routes(app, _ctx)
 
+    # ---------- 4.5 原生 MCP Streamable HTTP 路由（零领域耦合） ----------
+    app.include_router(create_mcp_router(_ctx))
+
     # ---------- 5. Trace 可观测性监控 ----------
     @app.get("/api/traces")
     async def list_traces(limit: int = Query(default=50, ge=1, le=200)) -> Dict[str, Any]:
         c = _ctx()
-        traces = c.sqlite_store.list_traces(limit=limit)
+        traces = await _offload(c, c.sqlite_store.list_traces, limit=limit)
         for t in traces:
             t["est_cost_cny"] = _estimate_cost_cny(
                 int(t["prompt_tokens"]), int(t["completion_tokens"])

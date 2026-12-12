@@ -58,12 +58,22 @@ class AppContainer:
             vector_dim=self.settings.embedding_dim,
         )
         self.embedder = embedder or create_embedder(self.settings)
+        # 并发门控：LLM 在途调用、线程池 I/O 下沉、整轮问答各一道独立信号量
+        self.max_io_concurrency = max(4, int(getattr(self.settings, "max_io_concurrency", 32)))
+        self.max_llm_concurrency = max(1, int(getattr(self.settings, "llm_max_concurrency", 8)))
+        self.max_chat_concurrency = max(
+            1, int(getattr(self.settings, "max_chat_concurrency", 16))
+        )
+        self.io_semaphore = asyncio.Semaphore(self.max_io_concurrency)
+        self.llm_semaphore = asyncio.Semaphore(self.max_llm_concurrency)
+        self.chat_semaphore = asyncio.Semaphore(self.max_chat_concurrency)
         self.llm_client = llm_client or LLMClient(
             api_key=self.settings.deepseek_api_key,
             base_url=self.settings.llm_base_url,
             model=self.settings.llm_model,
             timeout=self.settings.llm_timeout_seconds,
             max_retries=self.settings.llm_max_retries,
+            max_concurrency=self.max_llm_concurrency,
         )
         self.upload_dir = upload_dir or (PROJECT_ROOT / "data" / "uploads")
         self.upload_dir.mkdir(parents=True, exist_ok=True)
@@ -107,6 +117,18 @@ class AppContainer:
                 f"不支持的领域插件: {domain}，可用插件: {list(self.plugins.keys())}"
             )
         return self.plugins[key]
+
+    def llm_circuit_breaker_snapshot(self) -> Dict[str, Any]:
+        """暴露 LLM 熔断器状态快照；客户端未装配熔断器时返回结构一致的占位快照。"""
+        getter = getattr(self.llm_client, "circuit_breaker_snapshot", None)
+        if callable(getter):
+            try:
+                return dict(getter())
+            except Exception:  # noqa: BLE001 - 观测接口绝不影响主流程
+                pass
+        from src.core.llm import disabled_snapshot
+
+        return disabled_snapshot("llm")
 
     def build_agent(
         self, domain: str = "general", mode: Optional[str] = None
