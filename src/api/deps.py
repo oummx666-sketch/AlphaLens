@@ -14,6 +14,7 @@ from src.core.agent import (
     SQLiteCheckpointer,
     ToolRegistry,
     build_core_tools,
+    build_memory_tools,
 )
 from src.core.config import PROJECT_ROOT, Settings, get_settings
 from src.core.domain import DomainPlugin
@@ -134,7 +135,11 @@ class AppContainer:
         return disabled_snapshot("llm")
 
     def build_agent(
-        self, domain: str = "general", mode: Optional[str] = None
+        self,
+        domain: str = "general",
+        mode: Optional[str] = None,
+        *,
+        include_memory_tools: bool = True,
     ) -> AgentEngine:
         plugin = self.get_plugin(domain)
         effective_mode = (
@@ -151,6 +156,10 @@ class AppContainer:
                 plugin=plugin,
             )
         )
+        if include_memory_tools:
+            registry.register_many(
+                build_memory_tools(self.sqlite_store, domain=plugin.name)
+            )
         registry.register_many(plugin.get_tools(self.sqlite_store, self.retriever))
         return AgentEngine(
             llm_client=self.llm_client,
@@ -187,6 +196,7 @@ class AppContainer:
             llm_client=self.llm_client,
             tool_registry=registry,
             checkpointer=self.research_checkpointer,
+            sqlite_store=self.sqlite_store,
         )
 
     def build_pipeline(self, domain: str = "general") -> IngestionPipeline:

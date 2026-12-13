@@ -109,8 +109,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, AppContainer]:
         embedding_dim=4,
         use_rerank_default=False,
         enable_query_rewrite=False,
-        sqlite_path=tmp_path / "m9_api.db",
-        qdrant_path=tmp_path / "qdrant",
+        storage_dir=tmp_path / "storage",
     )
     store = SQLiteStore(settings.sqlite_path)
     vec = QdrantVectorStore(
@@ -132,90 +131,91 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, AppContainer]:
 
 def test_research_api_hitl_approve_and_cancel_and_404(tmp_path: Path):
     client, container = _make_client(tmp_path)
-    with client:
-        # 1. 启动深度研究（默认 require_approval=True）→ 停在 waiting_approval
-        resp = client.post(
-            "/api/research/start",
-            json={"question": "核查通用文档并验证数值", "domain": "general", "require_approval": True},
-        )
-        assert resp.status_code == 200, resp.text
-        data = resp.json()
-        run_id = data["run_id"]
-        assert data["status"] == "waiting_approval"
-        assert data["current_node"] == "approval_gate"
-        assert len(data["plan"]) == 2
-        assert len(data["worker_findings"]) == 2
-        assert data["interrupt"] is not None
+    try:
+        with client:
+            # 1. 启动深度研究（默认 require_approval=True）→ 停在 waiting_approval
+            resp = client.post(
+                "/api/research/start",
+                json={"question": "核查通用文档并验证数值", "domain": "general", "require_approval": True},
+            )
+            assert resp.status_code == 200, resp.text
+            data = resp.json()
+            run_id = data["run_id"]
+            assert data["status"] == "waiting_approval"
+            assert data["current_node"] == "approval_gate"
+            assert len(data["plan"]) == 2
+            assert len(data["worker_findings"]) == 2
+            assert data["interrupt"] is not None
 
-        # 2. 模拟页面刷新：GET /api/research/{run_id} 可恢复断点卡片
-        get_resp = client.get(f"/api/research/{run_id}")
-        assert get_resp.status_code == 200
-        assert get_resp.json()["status"] == "waiting_approval"
+            # 2. 模拟页面刷新：GET /api/research/{run_id} 可恢复断点卡片
+            get_resp = client.get(f"/api/research/{run_id}")
+            assert get_resp.status_code == 200
+            assert get_resp.json()["status"] == "waiting_approval"
 
-        # 3. 人工批准继续 → Synthesizer 汇总完成
-        res_resp = client.post(
-            f"/api/research/{run_id}/resume",
-            json={"approved": True, "feedback": "请简洁总结"},
-        )
-        assert res_resp.status_code == 200, res_resp.text
-        done = res_resp.json()
-        assert done["status"] == "completed"
-        assert "125" in done["answer"]
-        assert done["grounding"]["unsupported_rate"] == 0.0
+            # 3. 人工批准继续 → Synthesizer 汇总完成
+            res_resp = client.post(
+                f"/api/research/{run_id}/resume",
+                json={"approved": True, "feedback": "请简洁总结"},
+            )
+            assert res_resp.status_code == 200, res_resp.text
+            done = res_resp.json()
+            assert done["status"] == "completed"
+            assert "125" in done["answer"]
+            assert done["grounding"]["unsupported_rate"] == 0.0
 
-        # 4. 已完成的 run 再次 resume 返回 409 Conflict
-        dup_resp = client.post(
-            f"/api/research/{run_id}/resume",
-            json={"approved": True, "feedback": ""},
-        )
-        assert dup_resp.status_code == 409
+            # 4. 已完成的 run 再次 resume 返回 409 Conflict
+            dup_resp = client.post(
+                f"/api/research/{run_id}/resume",
+                json={"approved": True, "feedback": ""},
+            )
+            assert dup_resp.status_code == 409
 
-        # 5. 拒绝/取消路径
-        start2 = client.post(
-            "/api/research/start",
-            json={"question": "测试取消路径", "domain": "general", "require_approval": True},
-        ).json()
-        cancel_resp = client.post(
-            f"/api/research/{start2['run_id']}/resume",
-            json={"approved": False, "feedback": "暂停本次研究"},
-        )
-        assert cancel_resp.status_code == 200
-        assert cancel_resp.json()["status"] == "cancelled"
+            # 5. 拒绝/取消路径
+            start2 = client.post(
+                "/api/research/start",
+                json={"question": "测试取消路径", "domain": "general", "require_approval": True},
+            ).json()
+            cancel_resp = client.post(
+                f"/api/research/{start2['run_id']}/resume",
+                json={"approved": False, "feedback": "暂停本次研究"},
+            )
+            assert cancel_resp.status_code == 200
+            assert cancel_resp.json()["status"] == "cancelled"
 
-        # 6. 不存在的 run_id 与非法 domain 边界
-        assert client.get("/api/research/run_nonexistent").status_code == 404
-        assert client.post(
-            "/api/research/run_nonexistent/resume", json={"approved": True}
-        ).status_code == 404
-        assert client.post(
-            "/api/research/start",
-            json={"question": "非法域", "domain": "unknown_domain"},
-        ).status_code == 400
+            # 6. 不存在的 run_id 与非法 domain 边界
+            assert client.get("/api/research/run_nonexistent").status_code == 404
+            assert client.post(
+                "/api/research/run_nonexistent/resume", json={"approved": True}
+            ).status_code == 404
+            assert client.post(
+                "/api/research/start",
+                json={"question": "非法域", "domain": "unknown_domain"},
+            ).status_code == 400
+    finally:
+        import asyncio
 
-    # 测试结束后释放容器
-    import asyncio
-
-    asyncio.run(container.close())
+        asyncio.run(container.close())
 
 
 def test_traces_api_exposes_spans_for_waterfall(tmp_path: Path):
     client, container = _make_client(tmp_path)
-    with client:
-        chat_resp = client.post(
-            "/api/chat/stream",
-            json={"question": "请直接回答测试", "domain": "general"},
-        )
-        assert chat_resp.status_code == 200, chat_resp.text
-        assert "event: done" in chat_resp.text
+    try:
+        with client:
+            chat_resp = client.post(
+                "/api/chat/stream",
+                json={"question": "请直接回答测试", "domain": "general"},
+            )
+            assert chat_resp.status_code == 200, chat_resp.text
+            assert "event: done" in chat_resp.text
 
-        traces_resp = client.get("/api/traces?limit=10")
-        assert traces_resp.status_code == 200
-        traces = traces_resp.json()["traces"]
-        assert len(traces) >= 1
-        assert isinstance(traces[0].get("spans"), list)
-        assert len(traces[0]["spans"]) >= 2
-        assert any(s.get("kind") == "llm" for s in traces[0]["spans"])
+            traces_resp = client.get("/api/traces?limit=10")
+            assert traces_resp.status_code == 200
+            traces = traces_resp.json()["traces"]
+            assert len(traces) >= 1
+            assert isinstance(traces[0].get("spans"), list)
+            assert len(traces[0]["spans"]) >= 2
+            assert any(s.get("kind") == "llm" for s in traces[0]["spans"])
+    finally:
+        import asyncio
 
-    import asyncio
-
-    asyncio.run(container.close())
+        asyncio.run(container.close())

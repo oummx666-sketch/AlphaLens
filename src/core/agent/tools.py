@@ -413,3 +413,79 @@ def build_core_tools(
             handler=_handle_list_documents,
         ),
     ]
+
+
+def build_memory_tools(
+    sqlite_store: SQLiteStore,
+    *,
+    domain: str = "general",
+) -> List[ToolSpec]:
+    """构造强域隔离的跨会话长期记忆工具（不纳入 MCP 只读工具集，仅面向内部对话 Agent）。"""
+    from .guardrails import inspect_user_input
+
+    bound_domain = (domain or "general").strip().lower() or "general"
+
+    async def _handle_save_memory(args: Dict[str, Any]) -> Dict[str, Any]:
+        content = str(args.get("content") or "").strip()
+        if not content:
+            return {"ok": False, "error": "content 不能为空"}
+        decision = inspect_user_input(content)
+        if not decision.allowed:
+            return {
+                "ok": False,
+                "error": f"记忆内容触发安全护栏拦截: {decision.reason}",
+                "matched_rules": decision.matched_rules,
+            }
+        category = str(args.get("category") or "fact").strip()[:40] or "fact"
+        saved = await asyncio.to_thread(
+            sqlite_store.save_memory,
+            bound_domain,
+            content[:2000],
+            category=category,
+        )
+        return {"ok": True, "memory": saved}
+
+    async def _handle_recall_memory(args: Dict[str, Any]) -> Dict[str, Any]:
+        query = str(args.get("query") or "").strip()
+        limit = max(1, min(int(args.get("limit") or 5), 20))
+        if query:
+            items = await asyncio.to_thread(
+                sqlite_store.search_memories, bound_domain, query, limit=limit
+            )
+        else:
+            items = await asyncio.to_thread(
+                sqlite_store.list_memories, bound_domain, limit=limit
+            )
+        return {"ok": True, "domain": bound_domain, "total": len(items), "memories": items}
+
+    return [
+        ToolSpec(
+            name="save_memory",
+            description="将当前工作区经核实的长期事实、用户偏好或重要结论写入跨会话长期记忆。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "content": {"type": "string", "description": "要持久保存的简洁事实或结论"},
+                    "category": {
+                        "type": "string",
+                        "description": "记忆分类，如 fact / preference / conclusion",
+                        "default": "fact",
+                    },
+                },
+                "required": ["content"],
+            },
+            handler=_handle_save_memory,
+        ),
+        ToolSpec(
+            name="recall_memory",
+            description="按关键词检索当前工作区沉淀的跨会话长期记忆（仅限当前领域，绝不跨域）。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "检索关键词（留空则返回最近记忆）"},
+                    "limit": {"type": "integer", "description": "最多返回条数，默认 5", "default": 5},
+                },
+            },
+            handler=_handle_recall_memory,
+        ),
+    ]

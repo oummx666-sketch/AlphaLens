@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
@@ -121,6 +122,8 @@ class SQLiteStore:
                     error_message TEXT,
                     grounding_json TEXT NOT NULL DEFAULT '{}',
                     spans_json TEXT NOT NULL DEFAULT '[]',
+                    domain TEXT,
+                    answer TEXT,
                     created_at TEXT NOT NULL
                 );
 
@@ -134,6 +137,18 @@ class SQLiteStore:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS workspace_memories (
+                    memory_id TEXT PRIMARY KEY,
+                    domain TEXT NOT NULL DEFAULT 'general',
+                    category TEXT NOT NULL DEFAULT 'fact',
+                    content TEXT NOT NULL,
+                    source_session_id TEXT,
+                    metadata_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_memories_domain ON workspace_memories(domain);
                 """
             )
             # 平滑迁移老库：补齐新增列（若已存在则忽略）
@@ -142,6 +157,8 @@ class SQLiteStore:
                 "traces", "grounding_json", "TEXT NOT NULL DEFAULT '{}'"
             )
             self._ensure_column("traces", "spans_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column("traces", "domain", "TEXT")
+            self._ensure_column("traces", "answer", "TEXT")
             self._ensure_column(
                 "sessions", "summary_msg_count", "INTEGER NOT NULL DEFAULT 0"
             )
@@ -631,6 +648,114 @@ class SQLiteStore:
                 results.append(d)
             return results
 
+    # ---------- 跨会话工作区记忆 ----------
+    def save_memory(
+        self,
+        domain: str,
+        content: str,
+        category: str = "fact",
+        source_session_id: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        memory_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """写入或更新一条工作区记忆（同 memory_id 覆盖并刷新 updated_at）。"""
+        text = (content or "").strip()
+        if not text:
+            raise ValueError("content 不能为空")
+        mid = (memory_id or "").strip() or uuid.uuid4().hex
+        dom = (domain or "").strip() or "general"
+        cat = (category or "").strip() or "fact"
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT created_at FROM workspace_memories WHERE memory_id = ?",
+                (mid,),
+            ).fetchone()
+            now = _utc_now()
+            created_at = existing["created_at"] if existing else now
+            self._conn.execute(
+                """
+                INSERT INTO workspace_memories (
+                    memory_id, domain, category, content, source_session_id,
+                    metadata_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(memory_id) DO UPDATE SET
+                    domain = excluded.domain,
+                    category = excluded.category,
+                    content = excluded.content,
+                    source_session_id = excluded.source_session_id,
+                    metadata_json = excluded.metadata_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    mid,
+                    dom,
+                    cat,
+                    text,
+                    source_session_id,
+                    json.dumps(metadata or {}, ensure_ascii=False, default=str),
+                    created_at,
+                    now,
+                ),
+            )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT * FROM workspace_memories WHERE memory_id = ?", (mid,)
+            ).fetchone()
+            return self._row_to_memory(row)  # type: ignore[arg-type]
+
+    def list_memories(self, domain: str, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM workspace_memories
+                WHERE domain = ? ORDER BY updated_at DESC LIMIT ?
+                """,
+                ((domain or "").strip() or "general", max(1, int(limit))),
+            ).fetchall()
+            return [self._row_to_memory(r) for r in rows]
+
+    def search_memories(
+        self, domain: str, query: str, limit: int = 10
+    ) -> List[Dict[str, Any]]:
+        """域内大小写不敏感子串检索，命中位置靠前者优先，绝不跨 domain 返回。"""
+        text = (query or "").strip()
+        if not text:
+            return self.list_memories(domain, limit)
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM workspace_memories
+                WHERE domain = ? AND INSTR(LOWER(content), LOWER(?)) > 0
+                ORDER BY INSTR(LOWER(content), LOWER(?)) ASC, updated_at DESC
+                LIMIT ?
+                """,
+                (
+                    (domain or "").strip() or "general",
+                    text,
+                    text,
+                    max(1, int(limit)),
+                ),
+            ).fetchall()
+            return [self._row_to_memory(r) for r in rows]
+
+    def delete_memory(self, memory_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM workspace_memories WHERE memory_id = ?", (memory_id,)
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    @staticmethod
+    def _row_to_memory(row: sqlite3.Row) -> Dict[str, Any]:
+        d = dict(row)
+        try:
+            parsed = json.loads(d.pop("metadata_json", "{}") or "{}")
+        except (TypeError, ValueError):
+            parsed = {}
+        d["metadata"] = parsed if isinstance(parsed, dict) else {}
+        return d
+
     # ---------- Trace 可观测性日志 ----------
     def save_trace(
         self,
@@ -649,6 +774,8 @@ class SQLiteStore:
         error_message: Optional[str] = None,
         grounding: Optional[Dict[str, Any]] = None,
         spans: Optional[List[Dict[str, Any]]] = None,
+        domain: Optional[str] = None,
+        answer: Optional[str] = None,
     ) -> None:
         with self._lock:
             self._conn.execute(
@@ -656,8 +783,8 @@ class SQLiteStore:
                 INSERT OR REPLACE INTO traces (
                     trace_id, session_id, question, rewritten_query, tool_steps_json,
                     total_latency_ms, ttft_ms, prompt_tokens, completion_tokens, total_tokens,
-                    status, error_message, grounding_json, spans_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    status, error_message, grounding_json, spans_json, domain, answer, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     trace_id,
@@ -674,6 +801,8 @@ class SQLiteStore:
                     error_message,
                     json.dumps(grounding or {}, ensure_ascii=False),
                     json.dumps(spans or [], ensure_ascii=False),
+                    domain,
+                    answer,
                     _utc_now(),
                 ),
             )

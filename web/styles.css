@@ -132,6 +132,60 @@ html, body {
   color: #f8fafc;
 }
 
+/* 跨会话记忆管理区 */
+.memory-panel {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 42vh;
+  min-height: 0;
+  flex-shrink: 0;
+}
+.memory-status { padding: 0 4px; font-size: 11.5px; }
+.memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 0 2px;
+}
+.memory-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-card);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.memory-item-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.memory-content {
+  font-size: 11.5px;
+  color: #cbd5e1;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.memory-del-btn { align-self: flex-end; padding: 1px 8px; font-size: 11px; color: var(--red); }
+.memory-form { display: flex; flex-direction: column; gap: 6px; }
+.memory-form textarea {
+  width: 100%;
+  background: var(--bg-soft);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-family: var(--font-sans);
+  resize: vertical;
+  outline: none;
+}
+.memory-form-row { display: flex; align-items: center; gap: 6px; }
+.memory-form-row select { flex: 1; }
+.research-waterfall { margin-top: 8px; }
+
 .sidebar-footer {
   border-top: 1px solid var(--border);
   padding-top: 10px;
@@ -651,11 +705,19 @@ select {
 .span-kind-tool { background: rgba(52, 211, 153, 0.85); color: #052e16; }
 .span-kind-retrieve { background: rgba(251, 191, 36, 0.85); color: #451a03; }
 .span-kind-grounding { background: rgba(244, 114, 182, 0.85); color: #500724; }
+.span-kind-guardrail { background: rgba(248, 113, 113, 0.9); color: #450a0a; }
 .kind-badge.span-kind-agent { color: #082f49; }
 .kind-badge.span-kind-llm { color: #1e1b4b; }
 .kind-badge.span-kind-tool { color: #052e16; }
 .kind-badge.span-kind-retrieve { color: #451a03; }
 .kind-badge.span-kind-grounding { color: #500724; }
+.kind-badge.span-kind-guardrail { color: #450a0a; }
+/* 深度研究节点角色配色（按 Span 名称归类，叠加在 kind 配色之上） */
+.span-kind-planner { background: rgba(129, 140, 248, 0.9); color: #1e1b4b; }
+.span-kind-critic { background: rgba(244, 114, 182, 0.9); color: #500724; }
+.span-kind-approval { background: rgba(251, 191, 36, 0.9); color: #451a03; }
+.span-kind-synthesizer { background: rgba(52, 211, 153, 0.9); color: #052e16; }
+.span-kind-worker { background: rgba(45, 212, 191, 0.85); color: #042f2e; }
 tr.trace-row { cursor: pointer; }
 tr.trace-row.active td { background: rgba(56, 189, 248, 0.1); }
 

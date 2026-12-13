@@ -63,6 +63,11 @@
   - **显式 StateGraph + SQLite 断点持久化 (`src/core/agent/graph.py` & `deep_research.py`)**：零第三方图框架依赖实现有向条件状态图与 WAL `SQLiteCheckpointer`（`workflow_checkpoints` 表），落地 **`Planner → Parallel Workers (asyncio.gather) → Critic/Verifier (最多回查 1 轮防死循环) → Human-in-the-Loop 审批门 (Interrupt) → Synthesizer`** 深度研报工作流；支持 `POST /api/research/start`、`POST /api/research/{run_id}/resume`、`GET /api/research/{run_id}`，服务重启或浏览器刷新后仍可无缝恢复审批卡片并继续/取消；
   - **全链路 OTel 风格 Span 瀑布图 (`src/core/observability.py` & `web/`)**：无侵入埋点采集 `agent / llm / tool / grounding` 父子 Span（相对起始偏移、耗时、Token 与估算美元成本），向后兼容迁移落盘 `traces.spans_json`，前端 Trace 面板原生渲染 Langfuse 风格水平时间轴瀑布图（旧 Trace 自动优雅降级）；
   - **GitHub Actions 三道自动化质量门禁 (`.github/workflows/ci.yml`)**：Push/PR 自动执行 `test_core_has_zero_domain_coupling` 零耦合静态红线 + 全量 Stub 单测回归 + 离线 Eval 冒烟检查。
+- **M9.5 安全闭环与双向能力进阶（双层 Prompt Injection 护栏 · 原生 MCP Client · 跨会话长期记忆 · 深度研究 Span 落盘）**：
+  - **双层 Prompt Injection 安全护栏 (`src/core/agent/guardrails.py`)**：入口层拦截中英文直接指令覆盖/提示词窃取/越狱请求（零 LLM 费用，覆盖 `/api/chat/stream`、`/api/research/start`、`/api/research/{run_id}/resume` 及 `/api/memories` 全部入口，且保留金融/论文专业术语反误杀）；证据层对工具返回的外部文档执行间接注入精准脱敏与 `<untrusted_evidence>` 数据-指令边界隔离，保留全部业务数字不失真；
+  - **原生 MCP Client 双向闭环 (`src/mcp/client.py`)**：零新增第三方依赖实现 JSON-RPC 2.0 `MCPClient`（支持 Streamable HTTP 与 `stdio` 子进程双异步传输），可发现外部 MCP Server 工具并通过 `to_tool_specs()` 自动桥接注册进 `ToolRegistry`，与自有 MCP Server 形成完整双向生态；
+  - **跨会话长期记忆 (`workspace_memories` & `/api/memories`)**：补齐「单会话滑动窗口摘要 + 跨会话按 `domain` 强隔离长期记忆」双层记忆架构，支持前端管理面板、Agent `save_memory / recall_memory` 工具与 system prompt 自动注入（MCP 外部客户端保持物理只读不暴露写记忆工具）；
+  - **深度研究全链路跨重启 Span 落盘**：`DeepResearchWorkflow` 完整采集 `planner / workers / critic / approval_gate / synthesizer` 节点及并发子任务 Span，暂停与重启续跑后无缝拼接时间轴并异步落盘 `traces` 表，在前端 Trace 瀑布图直出全链路观测视图。
 
 ---
 
@@ -226,7 +231,7 @@ AlphaLens/
 ├── web/                             # 原生轻量单页前端（支持切库联动、多期财务/论文双看板与异步上传）
 ├── eval_data/                       # 独立抽取金标、V2 无泄题检索消融集（60题）与端到端盲测集（42题）
 ├── eval_reports/                    # M5.2 抽取金标报告、M5.3 评测/成本账本、M8 并发压测报告与错列修复验证报告
-├── tests/                           # 90 项 pytest 单元测试（含架构零耦合红线、MCP 双传输、异步熔断与错列回归测试）
+├── tests/                           # 136+ 项 pytest 单元测试（含零耦合红线、MCP 双向闭环、StateGraph HITL、OTel Span 与双层护栏回归）
 ├── Dockerfile & docker-compose.yml  # 一键容器化部署
 └── pyproject.toml / requirements.txt
 ```
@@ -278,7 +283,7 @@ python -m src.cli ask "2026Q3营业收入排名前三的是哪几家公司？" -
 python -m src.cli ask "Self-RAG 论文提出了哪些 reflection tokens？" --domain papers
 python -m src.cli chat --domain papers
 
-# 运行全量单元测试与架构解耦红线测试（90 项）
+# 运行全量单元测试与架构解耦红线测试（全 Stub 零外部 API 费用）
 pytest tests/ -v
 
 # 复现 M8 30 并发异步解阻塞压测（零外部 API 费用）

@@ -201,8 +201,10 @@ class AlphaLensMCPServer:
 
     @staticmethod
     def _registry_for(container: AppContainer, domain: str) -> ToolRegistry:
-        """复用 AppContainer 的插件装配与 ToolRegistry 安全异常边界。"""
-        return container.build_agent(domain=domain).tool_registry
+        """复用 AppContainer 的只读插件装配与 ToolRegistry 安全异常边界（严禁暴露写记忆工具）。"""
+        return container.build_agent(
+            domain=domain, include_memory_tools=False
+        ).tool_registry
 
     async def _tools_list(self, params: Dict[str, Any]) -> Dict[str, Any]:
         container, selected = self._container_and_domain(params.get("domain"))

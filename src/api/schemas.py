@@ -63,3 +63,10 @@ class ResearchStartRequest(BaseModel):
 class ResearchResumeRequest(BaseModel):
     approved: bool = Field(..., description="是否批准继续生成最终研报（False 为取消）")
     feedback: str = Field(default="", max_length=2000, description="可选人工补充意见")
+
+
+class MemoryCreateRequest(BaseModel):
+    domain: str = Field(default="general", min_length=1, max_length=40, description="工作区领域名")
+    content: str = Field(..., min_length=1, max_length=2000, description="长期记忆正文")
+    category: str = Field(default="fact", min_length=1, max_length=40, description="记忆分类")
+    source_session_id: Optional[str] = Field(default=None, description="可选来源会话 ID")

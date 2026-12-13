@@ -33,6 +33,26 @@
         <div id="sessionList" class="session-list"></div>
       </div>
 
+      <section id="memory-panel" class="memory-panel">
+        <div class="section-header">
+          <span>跨会话记忆</span>
+          <span id="memoryDomainBadge" class="badge-muted">-</span>
+        </div>
+        <div id="memoryStatus" class="badge-muted memory-status"></div>
+        <div id="memoryList" class="memory-list"></div>
+        <div class="memory-form">
+          <textarea id="memoryContent" rows="2" placeholder="写入当前知识库的长期记忆…"></textarea>
+          <div class="memory-form-row">
+            <select id="memoryCategory">
+              <option value="fact" selected>事实 fact</option>
+              <option value="preference">偏好 preference</option>
+              <option value="note">备注 note</option>
+            </select>
+            <button id="memoryAddBtn" class="ghost-btn" type="button">记住</button>
+          </div>
+        </div>
+      </section>
+
       <div class="sidebar-footer">
         <div class="status-dot-row">
           <span class="status-dot" id="healthDot"></span>

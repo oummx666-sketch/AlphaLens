@@ -231,6 +231,7 @@ function onDomainChanged(options = {}) {
     $("#chatMessages").innerHTML = "";
     loadSessions();
   }
+  loadMemories();
   renderWelcomeCard(activeDomain);
 }
 
@@ -968,6 +969,20 @@ async function loadTraces() {
 }
 
 /* ---------- OTel 风格 Span 瀑布图 ---------- */
+const SPAN_ROLE_CLASSES = [
+  ["planner", "span-kind-planner"],
+  ["critic", "span-kind-critic"],
+  ["approval", "span-kind-approval"],
+  ["synthesizer", "span-kind-synthesizer"],
+  ["worker", "span-kind-worker"],
+];
+
+function spanRoleClass(span) {
+  const name = String((span && span.name) || "").toLowerCase();
+  const hit = SPAN_ROLE_CLASSES.find(([keyword]) => name.indexOf(keyword) !== -1);
+  return hit ? hit[1] : "";
+}
+
 function spanDepth(span, byId) {
   let depth = 0;
   let pid = span.parent_id;
@@ -978,8 +993,8 @@ function spanDepth(span, byId) {
   return depth;
 }
 
-function renderTraceWaterfall(spans, fallbackSteps) {
-  const box = $("#trace-waterfall");
+function renderTraceWaterfall(spans, fallbackSteps, targetEl) {
+  const box = targetEl || $("#trace-waterfall");
   if (!box) return;
   const list = Array.isArray(spans) ? spans.slice() : [];
 
@@ -1019,6 +1034,8 @@ function renderTraceWaterfall(spans, fallbackSteps) {
       const leftPct = (start / total) * 100;
       const widthPct = Math.max((dur / total) * 100, 0.8);
       const kind = String(span.kind || "agent").toLowerCase();
+      const role = spanRoleClass(span);
+      const roleClass = role ? ` ${role}` : "";
       const tokens = Number(span.tokens) || 0;
       const cost = Number(span.est_cost_usd) || 0;
       const meta = [`${dur.toFixed(0)} ms`];
@@ -1028,11 +1045,11 @@ function renderTraceWaterfall(spans, fallbackSteps) {
       return `
         <div class="waterfall-row" style="padding-left:${depth * 14}px;">
           <div class="waterfall-label">
-            <span class="kind-badge span-kind-${escHtml(kind)}">${escHtml(kind)}</span>
+            <span class="kind-badge span-kind-${escHtml(kind)}${roleClass}">${escHtml(kind)}</span>
             <span class="waterfall-name" title="${escHtml(span.name)}">${escHtml(span.name)}</span>
           </div>
           <div class="waterfall-track">
-            <div class="waterfall-bar span-kind-${escHtml(kind)}" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;"></div>
+            <div class="waterfall-bar span-kind-${escHtml(kind)}${roleClass}" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;"></div>
           </div>
           <div class="waterfall-meta">${escHtml(meta.join(" · "))}</div>
         </div>
@@ -1161,7 +1178,12 @@ async function resumeResearch(runId, approved) {
       body: JSON.stringify({ approved: !!approved, feedback: "" }),
     });
     if (!res.ok) {
-      throw new Error(res.status === 404 ? "resume 接口尚未挂载（404）" : `HTTP ${res.status}`);
+      const err = await res.json().catch(() => ({}));
+      throw new Error(
+        res.status === 404
+          ? "resume 接口尚未挂载（404）"
+          : err.detail || `HTTP ${res.status}`
+      );
     }
     const data = await res.json();
     el.classList.add("hidden");
@@ -1185,6 +1207,24 @@ async function resumeResearch(runId, approved) {
   }
 }
 
+function renderResearchSpanHint(el, data, status) {
+  if (!el || (status !== "completed" && status !== "cancelled")) return;
+  const wrap = document.createElement("div");
+  wrap.className = "research-span-hint";
+  const note = document.createElement("div");
+  note.className = "badge-muted";
+  note.textContent = "本次研究 Span 已写入 Trace，可在 Trace 面板查看瀑布图";
+  wrap.appendChild(note);
+  el.appendChild(wrap);
+  const spans = Array.isArray(data.spans) ? data.spans : [];
+  if (spans.length) {
+    const box = document.createElement("div");
+    box.className = "trace-waterfall research-waterfall";
+    wrap.appendChild(box);
+    renderTraceWaterfall(spans, [], box);
+  }
+}
+
 function renderResearchResult(data, card) {
   const el = card && card.answerEl;
   if (!el) return;
@@ -1192,6 +1232,7 @@ function renderResearchResult(data, card) {
   const status = String(data.status || "").toLowerCase();
   if (status === "cancelled") {
     el.innerHTML = `<p style="color:#fbbf24;">深度研究已取消，未生成报告。</p>`;
+    renderResearchSpanHint(el, data, status);
     return;
   }
   if (status === "failed") {
@@ -1199,6 +1240,7 @@ function renderResearchResult(data, card) {
     return;
   }
   el.innerHTML = report ? renderMarkdown(String(report)) : `<p style="color:#94a3b8;">研究已结束，但未返回报告正文。</p>`;
+  renderResearchSpanHint(el, data, status || "completed");
   if (card && card.metaEl) {
     const critic = data.critic_report;
     const coverage =
@@ -1277,8 +1319,11 @@ async function sendDeepResearch(question) {
       }),
     });
     if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
       throw new Error(
-        res.status === 404 ? "深度研究接口尚未挂载（404），请先使用普通问答" : `HTTP ${res.status}`
+        res.status === 404
+          ? "深度研究接口尚未挂载（404），请先使用普通问答"
+          : err.detail || `HTTP ${res.status}`
       );
     }
     const data = await res.json();
@@ -1325,6 +1370,105 @@ async function restoreResearchRun() {
     if (status === "waiting_approval") showResearchApproval(data, null);
   } catch (e) {
     /* 后端未挂载时静默降级，不影响普通问答 */
+  }
+}
+
+/* ---------- 跨会话记忆管理（GET/POST/DELETE /api/memories） ---------- */
+const MEMORY_API = "/api/memories";
+
+function currentDomain() {
+  const sel = $("#domainSelect");
+  return (sel && sel.value) || "general";
+}
+
+function setMemoryStatus(text) {
+  const el = $("#memoryStatus");
+  if (el) el.textContent = text || "";
+}
+
+function renderMemoryList(items) {
+  const box = $("#memoryList");
+  if (!box) return;
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) {
+    box.innerHTML = `<div class="badge-muted" style="padding:4px 2px;">当前知识库暂无记忆</div>`;
+    return;
+  }
+  box.innerHTML = list
+    .map((m) => {
+      const stamp = String(m.updated_at || m.created_at || "").replace("T", " ").slice(0, 16);
+      return `<div class="memory-item">
+        <div class="memory-item-head">
+          <span class="pill pill-blue">${escHtml(m.category || "fact")}</span>
+          <span class="badge-muted">${escHtml(stamp)}</span>
+        </div>
+        <div class="memory-content">${escHtml(m.content || "")}</div>
+        <button type="button" class="ghost-btn memory-del-btn" data-memory-id="${escHtml(m.memory_id || "")}">删除</button>
+      </div>`;
+    })
+    .join("");
+  box.querySelectorAll(".memory-del-btn").forEach((btn) =>
+    btn.addEventListener("click", () => deleteMemory(btn.dataset.memoryId))
+  );
+}
+
+async function loadMemories() {
+  const badge = $("#memoryDomainBadge");
+  const domain = currentDomain();
+  if (badge) badge.textContent = domain;
+  try {
+    const res = await fetch(`${MEMORY_API}?domain=${encodeURIComponent(domain)}`);
+    if (!res.ok) throw new Error(String(res.status));
+    const data = await res.json();
+    const items = Array.isArray(data) ? data : data.memories || data.items || [];
+    setMemoryStatus(`共 ${items.length} 条`);
+    renderMemoryList(items);
+  } catch (e) {
+    setMemoryStatus("记忆接口未就绪");
+    renderMemoryList([]);
+  }
+}
+
+async function addMemory() {
+  const input = $("#memoryContent");
+  const content = (input && input.value ? input.value : "").trim();
+  if (!content) return;
+  const category = ($("#memoryCategory") && $("#memoryCategory").value) || "fact";
+  const btn = $("#memoryAddBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(MEMORY_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ domain: currentDomain(), content, category }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setMemoryStatus(res.status === 404 ? "记忆接口未就绪" : err.detail || `保存失败 (HTTP ${res.status})`);
+      return;
+    }
+    if (input) input.value = "";
+    await loadMemories();
+  } catch (e) {
+    setMemoryStatus("记忆接口未就绪");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function deleteMemory(memoryId) {
+  if (!memoryId) return;
+  if (!window.confirm("确认删除这条记忆？")) return;
+  try {
+    const res = await fetch(`${MEMORY_API}/${encodeURIComponent(memoryId)}`, { method: "DELETE" });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setMemoryStatus(res.status === 404 ? "记忆不存在或接口未就绪" : err.detail || `删除失败 (HTTP ${res.status})`);
+      return;
+    }
+    await loadMemories();
+  } catch (e) {
+    setMemoryStatus("记忆接口未就绪");
   }
 }
 
@@ -1409,5 +1553,7 @@ document.addEventListener("DOMContentLoaded", () => {
   loadPlugins();
   loadHealth();
   loadSessions();
+  if ($("#memoryAddBtn")) $("#memoryAddBtn").addEventListener("click", addMemory);
+  loadMemories();
   restoreResearchRun();
 });

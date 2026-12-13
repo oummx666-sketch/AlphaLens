@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
-from src.core.agent import DeepResearchWorkflow
+from src.core.agent import DeepResearchWorkflow, inspect_user_input
 from src.core.config import PROJECT_ROOT, get_settings
 from src.domains.registry import create_default_plugins
 from src.mcp import create_mcp_router
@@ -27,6 +27,7 @@ from .schemas import (
     AsyncUploadResponse,
     ChatRequest,
     HealthResponse,
+    MemoryCreateRequest,
     ResearchResumeRequest,
     ResearchStartRequest,
     UploadResponse,
@@ -515,6 +516,12 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
                 status_code=400,
                 detail=f"不支持的领域插件 '{req.domain}'，可用插件: {list(c.plugins.keys())}",
             )
+        decision = inspect_user_input(req.question)
+        if not decision.allowed:
+            raise HTTPException(
+                status_code=400,
+                detail=f"请求已由安全护栏拦截：{decision.reason}",
+            )
         workflow = c.build_research_workflow(domain=req.domain, mode=req.mode)
         async with c.chat_semaphore:
             try:
@@ -532,6 +539,13 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         run_id: str, req: ResearchResumeRequest
     ) -> Dict[str, Any]:
         c = _ctx()
+        if req.feedback:
+            decision = inspect_user_input(req.feedback)
+            if not decision.allowed:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"审批意见触发安全护栏拦截：{decision.reason}",
+                )
         record = await _offload(c, c.research_checkpointer.load, run_id)
         if record is None:
             raise HTTPException(status_code=404, detail=f"研究运行不存在: {run_id}")
@@ -560,6 +574,63 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         if record is None:
             raise HTTPException(status_code=404, detail=f"研究运行不存在: {run_id}")
         return DeepResearchWorkflow.format_public_result(record)
+
+    # ---------- 4.7 跨会话长期记忆管理（按 domain 强隔离） ----------
+    @app.get("/api/memories")
+    async def list_memories(
+        domain: str = Query(default="general"),
+        q: str = Query(default=""),
+        limit: int = Query(default=50, ge=1, le=200),
+    ) -> Dict[str, Any]:
+        c = _ctx()
+        if domain not in c.plugins:
+            raise HTTPException(
+                status_code=400,
+                detail=f"不支持的领域插件 '{domain}'，可用插件: {list(c.plugins.keys())}",
+            )
+        if q.strip():
+            items = await _offload(
+                c, c.sqlite_store.search_memories, domain, q.strip(), limit=limit
+            )
+        else:
+            items = await _offload(
+                c, c.sqlite_store.list_memories, domain, limit=limit
+            )
+        return {"domain": domain, "total": len(items), "memories": items}
+
+    @app.post("/api/memories")
+    async def create_memory(req: MemoryCreateRequest) -> Dict[str, Any]:
+        c = _ctx()
+        if req.domain not in c.plugins:
+            raise HTTPException(
+                status_code=400,
+                detail=f"不支持的领域插件 '{req.domain}'，可用插件: {list(c.plugins.keys())}",
+            )
+        decision = inspect_user_input(req.content)
+        if not decision.allowed:
+            raise HTTPException(
+                status_code=400,
+                detail=f"记忆内容触发安全护栏拦截：{decision.reason}",
+            )
+        content = req.content.strip()
+        if not content:
+            raise HTTPException(status_code=400, detail="记忆内容不能为空")
+        return await _offload(
+            c,
+            c.sqlite_store.save_memory,
+            req.domain,
+            content,
+            category=req.category.strip() or "fact",
+            source_session_id=req.source_session_id,
+        )
+
+    @app.delete("/api/memories/{memory_id}")
+    async def delete_memory(memory_id: str) -> Dict[str, Any]:
+        c = _ctx()
+        deleted = await _offload(c, c.sqlite_store.delete_memory, memory_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"记忆不存在: {memory_id}")
+        return {"ok": True, "memory_id": memory_id}
 
     # ---------- 5. Trace 可观测性监控 ----------
     @app.get("/api/traces")
