@@ -170,9 +170,9 @@ def test_memories_api_crud_isolation_and_guardrail(tmp_path: Path):
             )
             assert bad.status_code == 400
 
-            # 4. 删除与 404
-            assert client.delete(f"/api/memories/{m1['memory_id']}").status_code == 200
-            assert client.delete(f"/api/memories/{m1['memory_id']}").status_code == 404
+            # 4. 删除与 404（强制显式 domain）
+            assert client.delete(f"/api/memories/{m1['memory_id']}?domain=general").status_code == 200
+            assert client.delete(f"/api/memories/{m1['memory_id']}?domain=general").status_code == 404
             assert client.get("/api/memories?domain=unknown_domain").status_code == 400
     finally:
         asyncio.run(container.close())

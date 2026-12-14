@@ -2,12 +2,14 @@
 """通用底座领域插件契约与开箱即用 GeneralPlugin（定义在 core 层，严守零垂直领域耦合）。"""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import threading
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
 
 import pymupdf
 
@@ -46,6 +48,37 @@ _GENERAL_SYSTEM_PROMPT_ADDON = """【通用文档分析准则】
 2. 查询具体条款、技术参数、正文细节与完整表格数据时，调用 `rag_search` 并注明来源文档与页码。
 3. 涉及任何差值、占比、合计、倍数、增速等数值计算，严禁心算，必须调用 `python_calculator`。
 4. 检索与摘要表均未命中时明确说明资料中未披露，绝不凭猜测补齐数据。"""
+
+
+_SCHEMA_INIT_LOCK = threading.Lock()
+_SCHEMA_INITIALIZED: Set[Tuple[str, Any]] = set()
+
+
+def _schema_init_key(sqlite_store: "SQLiteStore") -> str:
+    """按 db_path 归一的建表完成标记键；内存库以实例身份区分，避免同进程串库。"""
+    raw = getattr(sqlite_store, "db_path", None)
+    if raw is None:
+        return f"instance:{id(sqlite_store)}"
+    text = str(raw)
+    if text == ":memory:":
+        return f"memory:{id(sqlite_store)}"
+    try:
+        return str(Path(text).resolve())
+    except OSError:
+        return text
+
+
+def ensure_schema_once(
+    sqlite_store: "SQLiteStore",
+    initializer: Callable[["SQLiteStore"], None],
+) -> None:
+    """进程内按 (db_path, 建表函数) 只执行一次 DDL（持锁登记，避免 to_thread 并发下 check-then-set 竞态）。"""
+    key = (_schema_init_key(sqlite_store), initializer)
+    with _SCHEMA_INIT_LOCK:
+        if key in _SCHEMA_INITIALIZED:
+            return
+        initializer(sqlite_store)
+        _SCHEMA_INITIALIZED.add(key)
 
 
 def ensure_general_schema(sqlite_store: "SQLiteStore") -> None:
@@ -150,6 +183,26 @@ def _build_general_summary(pages: List["ParsedPage"], doc_type: str) -> str:
     if first_snippet:
         parts.append("首段摘录：" + first_snippet)
     return "；".join(parts)[:600]
+
+
+def _load_general_summaries(sqlite_store: "SQLiteStore") -> Dict[str, Any]:
+    """同步纯函数：建表 + 取数 + 组装响应字典（整体丢进线程池，事件循环零阻塞）。"""
+    ensure_schema_once(sqlite_store, ensure_general_schema)
+    with sqlite_store.lock:
+        rows = sqlite_store.conn.execute(
+            """
+            SELECT doc_id, title, doc_type, key_entities_json, summary,
+                   table_count, page_count, updated_at
+            FROM doc_summaries
+            ORDER BY updated_at DESC
+            """
+        ).fetchall()
+    items: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        d["key_entities"] = json.loads(d.pop("key_entities_json", "[]") or "[]")
+        items.append(d)
+    return {"total": len(items), "items": items}
 
 
 class DomainPlugin(ABC):
@@ -271,7 +324,7 @@ class GeneralPlugin(DomainPlugin):
         from src.core.config import get_settings
         from src.core.storage.readonly_sql import build_readonly_sql_tool
 
-        ensure_general_schema(sqlite_store)
+        ensure_schema_once(sqlite_store, ensure_general_schema)
         timeout_sec = float(get_settings().sql_query_timeout_seconds)
         return [
             build_readonly_sql_tool(
@@ -297,22 +350,8 @@ class GeneralPlugin(DomainPlugin):
         @app.get("/api/general/summaries")
         async def list_general_summaries() -> Dict[str, Any]:
             c = get_container()
-            ensure_general_schema(c.sqlite_store)
-            with c.sqlite_store.lock:
-                rows = c.sqlite_store.conn.execute(
-                    """
-                    SELECT doc_id, title, doc_type, key_entities_json, summary,
-                           table_count, page_count, updated_at
-                    FROM doc_summaries
-                    ORDER BY updated_at DESC
-                    """
-                ).fetchall()
-            items: List[Dict[str, Any]] = []
-            for r in rows:
-                d = dict(r)
-                d["key_entities"] = json.loads(d.pop("key_entities_json", "[]") or "[]")
-                items.append(d)
-            return {"total": len(items), "items": items}
+            # 建表 + SQLite 取数 + 字典组装全部下沉线程池，慢查询不再堵住事件循环
+            return await asyncio.to_thread(_load_general_summaries, c.sqlite_store)
 
     def extract_doc_metadata(
         self, pdf_path: Path, pages: List[ParsedPage]

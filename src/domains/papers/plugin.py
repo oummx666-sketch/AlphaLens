@@ -2,6 +2,7 @@
 """通用学术论文领域插件实现（自包含词典、实验表规则、结构化抽取、只读 SQL、计算器与动态 API）。"""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -12,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from src.core.agent.calculator import build_calculator_tool
 from src.core.agent.tools import ToolSpec
-from src.core.domain import DomainPlugin
+from src.core.domain import DomainPlugin, ensure_schema_once
 from src.core.ingestion.models import ParsedPage, TableRuleSet
 from src.core.llm import LLMClient
 from src.core.retrieval import HybridRetriever
@@ -232,6 +233,62 @@ def _extract_papers_query_filters(
     return {}
 
 
+def _load_papers(
+    sqlite_store: SQLiteStore,
+    year: Optional[int],
+    venue: Optional[str],
+) -> Dict[str, Any]:
+    """同步纯函数：建表 + 三处取数 + JSON 字段还原（整体下沉线程池，事件循环零阻塞）。"""
+    ensure_schema_once(sqlite_store, ensure_papers_schema)
+    with sqlite_store.lock:
+        year_rows = sqlite_store.conn.execute(
+            "SELECT DISTINCT year FROM academic_papers WHERE year IS NOT NULL ORDER BY year DESC"
+        ).fetchall()
+        venue_rows = sqlite_store.conn.execute(
+            "SELECT DISTINCT venue FROM academic_papers WHERE venue IS NOT NULL AND venue != '' ORDER BY venue ASC"
+        ).fetchall()
+
+        clauses: List[str] = []
+        params: List[Any] = []
+        if year is not None:
+            clauses.append("year = ?")
+            params.append(int(year))
+        if venue and venue.strip() and venue.strip().upper() != "ALL":
+            clauses.append("LOWER(venue) = LOWER(?)")
+            params.append(venue.strip())
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = sqlite_store.conn.execute(
+            f"""
+            SELECT doc_id, title, authors, year, venue, arxiv_id, doi,
+                   research_problem, core_method, datasets_json, key_metrics_json,
+                   limitations, source_pages_json, audit_flags_json,
+                   extraction_source, updated_at
+            FROM academic_papers
+            {where_sql}
+            ORDER BY year DESC NULLS LAST, title ASC
+            """,
+            params,
+        ).fetchall()
+
+    items: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        d["datasets"] = json.loads(d.pop("datasets_json", "[]") or "[]")
+        d["key_metrics"] = json.loads(d.pop("key_metrics_json", "[]") or "[]")
+        d["source_pages"] = json.loads(d.pop("source_pages_json", "{}") or "{}")
+        d["audit_flags"] = json.loads(d.pop("audit_flags_json", "[]") or "[]")
+        items.append(d)
+
+    return {
+        "years": [r["year"] for r in year_rows],
+        "venues": [r["venue"] for r in venue_rows],
+        "active_year": year,
+        "active_venue": venue or "ALL",
+        "total": len(items),
+        "items": items,
+    }
+
+
 class PapersPlugin(DomainPlugin):
     """面向通用学术论文（跨学科 PDF / arXiv / 顶会期刊）的可插拔领域插件。"""
 
@@ -277,7 +334,7 @@ class PapersPlugin(DomainPlugin):
     ) -> List[ToolSpec]:
         from src.core.config import get_settings
 
-        ensure_papers_schema(sqlite_store)
+        ensure_schema_once(sqlite_store, ensure_papers_schema)
         timeout_sec = float(get_settings().sql_query_timeout_seconds)
         return [
             build_papers_sql_tool(sqlite_store, timeout_seconds=timeout_sec),
@@ -304,54 +361,7 @@ class PapersPlugin(DomainPlugin):
             venue: Optional[str] = Query(default=None, description="按会议/期刊过滤，如 NeurIPS / ICLR / arXiv"),
         ) -> Dict[str, Any]:
             c = get_container()
-            ensure_papers_schema(c.sqlite_store)
-            with c.sqlite_store.lock:
-                year_rows = c.sqlite_store.conn.execute(
-                    "SELECT DISTINCT year FROM academic_papers WHERE year IS NOT NULL ORDER BY year DESC"
-                ).fetchall()
-                venue_rows = c.sqlite_store.conn.execute(
-                    "SELECT DISTINCT venue FROM academic_papers WHERE venue IS NOT NULL AND venue != '' ORDER BY venue ASC"
-                ).fetchall()
-
-                clauses: List[str] = []
-                params: List[Any] = []
-                if year is not None:
-                    clauses.append("year = ?")
-                    params.append(int(year))
-                if venue and venue.strip() and venue.strip().upper() != "ALL":
-                    clauses.append("LOWER(venue) = LOWER(?)")
-                    params.append(venue.strip())
-                where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-                rows = c.sqlite_store.conn.execute(
-                    f"""
-                    SELECT doc_id, title, authors, year, venue, arxiv_id, doi,
-                           research_problem, core_method, datasets_json, key_metrics_json,
-                           limitations, source_pages_json, audit_flags_json,
-                           extraction_source, updated_at
-                    FROM academic_papers
-                    {where_sql}
-                    ORDER BY year DESC NULLS LAST, title ASC
-                    """,
-                    params,
-                ).fetchall()
-
-            items: List[Dict[str, Any]] = []
-            for r in rows:
-                d = dict(r)
-                d["datasets"] = json.loads(d.pop("datasets_json", "[]") or "[]")
-                d["key_metrics"] = json.loads(d.pop("key_metrics_json", "[]") or "[]")
-                d["source_pages"] = json.loads(d.pop("source_pages_json", "{}") or "{}")
-                d["audit_flags"] = json.loads(d.pop("audit_flags_json", "[]") or "[]")
-                items.append(d)
-
-            return {
-                "years": [r["year"] for r in year_rows],
-                "venues": [r["venue"] for r in venue_rows],
-                "active_year": year,
-                "active_venue": venue or "ALL",
-                "total": len(items),
-                "items": items,
-            }
+            return await asyncio.to_thread(_load_papers, c.sqlite_store, year, venue)
 
     def extract_doc_metadata(
         self, pdf_path: Path, pages: List[ParsedPage]

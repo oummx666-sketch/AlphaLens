@@ -531,20 +531,41 @@ class SQLiteStore:
     def ensure_session(
         self, session_id: str, title: str = "", domain: str = "general"
     ) -> Dict[str, Any]:
+        target_domain = (domain or "").strip().lower() or "general"
         with self._lock:
             existing = self.get_session(session_id)
             if existing:
+                # 会话与工作区强绑定：同一 session_id 禁止跨域复用，避免历史上下文串域
+                existing_domain = (existing.get("domain") or "").strip().lower() or "general"
+                if existing_domain != target_domain:
+                    raise ValueError(
+                        f"会话 '{session_id}' 属于工作区 '{existing_domain}'，"
+                        f"禁止在 '{target_domain}' 跨区访问"
+                    )
                 return existing
             now = _utc_now()
-            self._conn.execute(
-                """
-                INSERT INTO sessions (
-                    session_id, title, domain, summary, summary_msg_count, created_at, updated_at
-                ) VALUES (?, ?, ?, '', 0, ?, ?)
-                """,
-                (session_id, title[:120], domain, now, now),
-            )
-            self._conn.commit()
+            try:
+                self._conn.execute(
+                    """
+                    INSERT INTO sessions (
+                        session_id, title, domain, summary, summary_msg_count, created_at, updated_at
+                    ) VALUES (?, ?, ?, '', 0, ?, ?)
+                    """,
+                    (session_id, title[:120], target_domain, now, now),
+                )
+                self._conn.commit()
+            except sqlite3.IntegrityError:
+                self._conn.rollback()
+                existing_after = self.get_session(session_id)
+                if existing_after is not None:
+                    existing_domain = (existing_after.get("domain") or "").strip().lower() or "general"
+                    if existing_domain != target_domain:
+                        raise ValueError(
+                            f"会话 '{session_id}' 属于工作区 '{existing_domain}'，"
+                            f"禁止在 '{target_domain}' 跨区访问"
+                        )
+                    return existing_after
+                raise
             return self.get_session(session_id)  # type: ignore[return-value]
 
     def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
@@ -738,11 +759,19 @@ class SQLiteStore:
             ).fetchall()
             return [self._row_to_memory(r) for r in rows]
 
-    def delete_memory(self, memory_id: str) -> bool:
+    def delete_memory(self, memory_id: str, domain: Optional[str] = None) -> bool:
+        """删除记忆；传 domain 时只允许删本域数据，他域一律未命中。"""
+        target = (domain or "").strip()
         with self._lock:
-            cur = self._conn.execute(
-                "DELETE FROM workspace_memories WHERE memory_id = ?", (memory_id,)
-            )
+            if target:
+                cur = self._conn.execute(
+                    "DELETE FROM workspace_memories WHERE memory_id = ? AND domain = ?",
+                    (memory_id, target),
+                )
+            else:
+                cur = self._conn.execute(
+                    "DELETE FROM workspace_memories WHERE memory_id = ?", (memory_id,)
+                )
             self._conn.commit()
             return cur.rowcount > 0
 

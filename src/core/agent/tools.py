@@ -106,6 +106,7 @@ def build_core_tools(
     hybrid_retriever: HybridRetriever,
     default_mode: RetrievalMode = "hybrid",
     plugin: Optional["DomainPlugin"] = None,
+    strict_domain_isolation: bool = False,
 ) -> List[ToolSpec]:
     """构建通用底座自带的两个核心工具：rag_search 与 list_documents。"""
     filter_hint = (
@@ -119,10 +120,15 @@ def build_core_tools(
         else "列出当前知识库中所有已入库的文档清单、页数和元数据，用于确认数据覆盖范围。"
     )
 
-    # 非 general 业务领域强制绑定 domain 隔离，防止同库多领域串库
+    # 非 general 业务领域强制绑定 domain 隔离；当 strict_domain_isolation=True（如 MCP 边界）时，
+    # 连 general 域也严格按 domain="general" 过滤，避免先按全库截断再裁剪导致目标域返回空或外域进入重排。
     domain_scope: Optional[str] = (
         plugin.name
-        if (plugin is not None and plugin.name and plugin.name != "general")
+        if (
+            plugin is not None
+            and plugin.name
+            and (strict_domain_isolation or plugin.name != "general")
+        )
         else None
     )
 
@@ -415,6 +421,9 @@ def build_core_tools(
     ]
 
 
+ALLOWED_MEMORY_CATEGORIES = ("fact", "preference", "conclusion", "note")
+
+
 def build_memory_tools(
     sqlite_store: SQLiteStore,
     *,
@@ -436,7 +445,11 @@ def build_memory_tools(
                 "error": f"记忆内容触发安全护栏拦截: {decision.reason}",
                 "matched_rules": decision.matched_rules,
             }
-        category = str(args.get("category") or "fact").strip()[:40] or "fact"
+        raw_category = str(args.get("category") or "fact").strip()
+        category = raw_category.lower()
+        if category not in ALLOWED_MEMORY_CATEGORIES:
+            # 白名单校验先于落库：非法分类不得写入，防止被当作可执行指令的载体
+            return {"ok": False, "error": f"不支持的记忆分类: {raw_category}"}
         saved = await asyncio.to_thread(
             sqlite_store.save_memory,
             bound_domain,
@@ -468,7 +481,7 @@ def build_memory_tools(
                     "content": {"type": "string", "description": "要持久保存的简洁事实或结论"},
                     "category": {
                         "type": "string",
-                        "description": "记忆分类，如 fact / preference / conclusion",
+                        "description": "记忆分类，仅支持 fact / preference / conclusion / note",
                         "default": "fact",
                     },
                 },

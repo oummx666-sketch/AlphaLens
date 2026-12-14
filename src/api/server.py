@@ -22,7 +22,7 @@ from src.core.config import PROJECT_ROOT, get_settings
 from src.domains.registry import create_default_plugins
 from src.mcp import create_mcp_router
 
-from .deps import AppContainer
+from .deps import AppContainer, mark_ingest_job_active, unmark_ingest_job_active
 from .schemas import (
     AsyncUploadResponse,
     ChatRequest,
@@ -277,20 +277,44 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
                 status_code=400,
                 detail=f"不支持的领域插件 '{req.domain}'，可用插件: {list(c.plugins.keys())}",
             )
+        if req.session_id and req.session_id.strip():
+            sid = req.session_id.strip()
+            try:
+                await _offload(
+                    c,
+                    c.sqlite_store.ensure_session,
+                    sid,
+                    title=req.question[:60],
+                    domain=req.domain,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
         agent = await asyncio.to_thread(c.build_agent, domain=req.domain, mode=req.mode)
 
         async def _event_generator() -> AsyncIterator[str]:
             emitted_error = False
-            # 整轮问答受并发信号量保护，防止突发流量打爆 LLM 配额与线程池
+            sess_key = (req.session_id or "").strip()
+            sess_lock = c.get_session_lock(sess_key) if sess_key else None
+            # 整轮问答受并发信号量保护；同 session_id 额外串行防止交错打乱问答顺序
             async with c.chat_semaphore:
                 try:
-                    async for ev in agent.run_stream(
-                        req.question, session_id=req.session_id, domain=req.domain
-                    ):
-                        etype = str(ev.get("event", "message"))
-                        if etype == "error":
-                            emitted_error = True
-                        yield _format_sse(etype, ev)
+                    if sess_lock is not None:
+                        async with sess_lock:
+                            async for ev in agent.run_stream(
+                                req.question, session_id=req.session_id, domain=req.domain
+                            ):
+                                etype = str(ev.get("event", "message"))
+                                if etype == "error":
+                                    emitted_error = True
+                                yield _format_sse(etype, ev)
+                    else:
+                        async for ev in agent.run_stream(
+                            req.question, session_id=req.session_id, domain=req.domain
+                        ):
+                            etype = str(ev.get("event", "message"))
+                            if etype == "error":
+                                emitted_error = True
+                            yield _format_sse(etype, ev)
                 except Exception as exc:
                     if not emitted_error:
                         yield _format_sse(
@@ -362,6 +386,36 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             "file_name": deleted["file_name"],
         }
 
+    def _is_upload_dir_referenced(c: AppContainer, target_dir: Path) -> bool:
+        """核对 SQLite 中是否仍有任意文档记录（含 failed/indexing/indexed）指向 target_dir 下文件；异常时保守返回 True。"""
+        try:
+            resolved_dir = target_dir.resolve()
+            docs = c.sqlite_store.list_documents(only_indexed=False)
+            for doc in docs:
+                raw_src = doc.get("source_path")
+                if not raw_src:
+                    continue
+                try:
+                    if Path(str(raw_src)).resolve().is_relative_to(resolved_dir):
+                        return True
+                except Exception:
+                    return True
+            return False
+        except Exception:
+            return True
+
+    async def _safe_remove_upload_dir(c: AppContainer, dest_path: Path) -> None:
+        try:
+            target_dir = dest_path.resolve().parent
+            upload_root = c.upload_dir.resolve()
+            if target_dir == upload_root or not target_dir.is_relative_to(upload_root):
+                return
+        except Exception:
+            return
+        referenced = await asyncio.to_thread(_is_upload_dir_referenced, c, target_dir)
+        if not referenced:
+            await asyncio.to_thread(shutil.rmtree, target_dir, ignore_errors=True)
+
     async def _run_ingest_pipeline(
         c: AppContainer,
         dest_path: Path,
@@ -375,21 +429,31 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
                 res = await pipeline.ingest_pdf(
                     dest_path, force=force, skip_structured=skip_structured
                 )
+            except asyncio.CancelledError:
+                try:
+                    await asyncio.shield(asyncio.to_thread(c.retriever.refresh_bm25))
+                except Exception:
+                    pass
+                try:
+                    await asyncio.shield(_safe_remove_upload_dir(c, dest_path))
+                except Exception:
+                    pass
+                raise
             except Exception:
-                # 若更新已有文档时中途失败，立即同步内存 BM25 清除残余旧分块，并清理本次临时上传目录
+                # 若更新已有文档时中途失败，立即同步内存 BM25；仅在无任何文档记录引用该目录时才清理
                 try:
                     await asyncio.to_thread(c.retriever.refresh_bm25)
                 except Exception:
                     pass
-                shutil.rmtree(dest_path.parent, ignore_errors=True)
+                await _safe_remove_upload_dir(c, dest_path)
                 raise
 
             if res.status in ("indexed", "updated"):
                 # 增量更新该文档的 BM25 分块并在线程池执行，不阻塞事件循环
                 await asyncio.to_thread(c.retriever.upsert_bm25_for_doc, res.doc_id)
             elif res.status == "skipped":
-                # 幂等去重跳过时立即回收本次临时上传目录，防止 data/uploads/req_* 无限膨胀
-                shutil.rmtree(dest_path.parent, ignore_errors=True)
+                # 幂等去重跳过时核对无引用后再回收本次临时上传目录，防止 data/uploads/req_* 无限膨胀
+                await _safe_remove_upload_dir(c, dest_path)
 
         return UploadResponse(
             doc_id=res.doc_id,
@@ -455,9 +519,11 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
 
         await _offload(c, c.sqlite_store.create_ingest_job, job_id, safe_name, domain)
 
+        mark_ingest_job_active(job_id)
+
         async def _bg_worker() -> None:
-            await _offload(c, c.sqlite_store.update_ingest_job, job_id, status="running")
             try:
+                await _offload(c, c.sqlite_store.update_ingest_job, job_id, status="running")
                 resp = await _run_ingest_pipeline(
                     c, dest_path, domain, force, skip_structured
                 )
@@ -468,6 +534,20 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
                     status="done",
                     result=resp.model_dump(),
                 )
+            except asyncio.CancelledError:
+                try:
+                    await asyncio.shield(
+                        _offload(
+                            c,
+                            c.sqlite_store.update_ingest_job,
+                            job_id,
+                            status="failed",
+                            error_message="服务关停导致后台入库被取消",
+                        )
+                    )
+                except Exception:
+                    pass
+                raise
             except Exception as exc:
                 await _offload(
                     c,
@@ -476,6 +556,8 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
                     status="failed",
                     error_message=f"{type(exc).__name__}: {exc}",
                 )
+            finally:
+                unmark_ingest_job_active(job_id)
 
         task = asyncio.create_task(_bg_worker())
         bg_tasks.add(task)
@@ -522,7 +604,21 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
                 status_code=400,
                 detail=f"请求已由安全护栏拦截：{decision.reason}",
             )
-        workflow = c.build_research_workflow(domain=req.domain, mode=req.mode)
+        if req.session_id and req.session_id.strip():
+            sid = req.session_id.strip()
+            try:
+                await _offload(
+                    c,
+                    c.sqlite_store.ensure_session,
+                    sid,
+                    title=req.question[:60],
+                    domain=req.domain,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        workflow = await asyncio.to_thread(
+            c.build_research_workflow, domain=req.domain, mode=req.mode
+        )
         async with c.chat_semaphore:
             try:
                 return await workflow.start(
@@ -552,7 +648,7 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         domain = str(record.get("domain") or "general")
         if domain not in c.plugins:
             domain = next(iter(c.plugins.keys()), "general")
-        workflow = c.build_research_workflow(domain=domain)
+        workflow = await asyncio.to_thread(c.build_research_workflow, domain=domain)
         async with c.chat_semaphore:
             try:
                 return await workflow.resume(
@@ -625,12 +721,25 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
         )
 
     @app.delete("/api/memories/{memory_id}")
-    async def delete_memory(memory_id: str) -> Dict[str, Any]:
+    async def delete_memory(
+        memory_id: str,
+        domain: str = Query(..., min_length=1, description="必填：记忆所属领域工作区"),
+    ) -> Dict[str, Any]:
         c = _ctx()
-        deleted = await _offload(c, c.sqlite_store.delete_memory, memory_id)
+        target_domain = (domain or "").strip().lower()
+        if not target_domain:
+            raise HTTPException(status_code=400, detail="domain 参数不能为空")
+        if target_domain not in c.plugins:
+            raise HTTPException(
+                status_code=400,
+                detail=f"不支持的领域插件 '{domain}'，可用插件: {list(c.plugins.keys())}",
+            )
+        deleted = await _offload(
+            c, c.sqlite_store.delete_memory, memory_id, domain=target_domain
+        )
         if not deleted:
             raise HTTPException(status_code=404, detail=f"记忆不存在: {memory_id}")
-        return {"ok": True, "memory_id": memory_id}
+        return {"ok": True, "memory_id": memory_id, "domain": target_domain}
 
     # ---------- 5. Trace 可观测性监控 ----------
     @app.get("/api/traces")

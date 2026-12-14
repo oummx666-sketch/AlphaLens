@@ -132,9 +132,11 @@ def execute_readonly_sql(
         return 0
 
     try:
-        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+        budget = max(0.1, float(timeout_seconds))
+        conn = sqlite3.connect(uri, uri=True, timeout=budget)
         conn.row_factory = sqlite3.Row
         try:
+            conn.execute(f"PRAGMA busy_timeout = {int(budget * 1000)}")
             conn.set_authorizer(_build_table_authorizer(allowed_tables))
             conn.set_progress_handler(_progress_handler, 1000)
             cur = conn.execute(cleaned)

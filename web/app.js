@@ -6,7 +6,12 @@ const state = {
   metricsData: [],
   plugins: [],
   traces: [],
-  activeResearchCard: null,
+  memories: [],
+  // 深度研究活动卡片按域隔离：每个 domain 各持一张，切域 / 起新研究互不覆盖
+  researchCards: {},
+  // 单调递增请求序号：切域时自增，迟到的旧域响应据序号自行作废
+  domainSeq: 0,
+  memoryReqSeq: 0,
 };
 
 const DOMAIN_PRESETS = {
@@ -220,6 +225,12 @@ function renderWelcomeCard(domainName) {
 function onDomainChanged(options = {}) {
   const { resetSession = false } = options;
   const activeDomain = $("#domainSelect").value;
+  // 切域即刻作废在途请求：序号自增 + 清空记忆列表，避免旧域数据残留或迟到响应回填
+  state.domainSeq++;
+  state.memories = [];
+  const memoryBox = $("#memoryList");
+  if (memoryBox) memoryBox.innerHTML = "";
+  setMemoryStatus("");
   if ($("#uploadDomain") && Array.from($("#uploadDomain").options).some((o) => o.value === activeDomain)) {
     $("#uploadDomain").value = activeDomain;
   }
@@ -233,6 +244,8 @@ function onDomainChanged(options = {}) {
   }
   loadMemories();
   renderWelcomeCard(activeDomain);
+  // 切域后只恢复本域自己的那条研究，绝不搬动其它域的活动 run
+  restoreResearchRun();
 }
 
 async function loadPlugins() {
@@ -444,6 +457,8 @@ async function sendQuestion(question) {
   let answerBuf = "";
   let stepCount = 0;
   const pendingToolArgs = new Map();
+  // 记录发问时的域序号：切域后本流的所有事件一律丢弃，不再写 sessionId / 渲染消息
+  const seq = state.domainSeq;
 
   try {
     const resp = await fetch("/api/chat/stream", {
@@ -465,6 +480,7 @@ async function sendQuestion(question) {
     let buffer = "";
 
     const handleEvent = (evName, payload) => {
+      if (seq !== state.domainSeq) return; // 已切域：迟到事件直接作废
       if (evName === "trace_start") {
         state.sessionId = payload.session_id;
         card.traceBox.classList.remove("hidden");
@@ -567,7 +583,9 @@ async function sendQuestion(question) {
     }
     loadSessions();
   } catch (err) {
-    card.answerEl.innerHTML = `<p style="color:#f87171;">连接异常：${escHtml(err.message)}</p>`;
+    if (seq === state.domainSeq) {
+      card.answerEl.innerHTML = `<p style="color:#f87171;">连接异常：${escHtml(err.message)}</p>`;
+    }
   } finally {
     state.streaming = false;
     $("#sendBtn").disabled = false;
@@ -1069,32 +1087,48 @@ function showTraceWaterfall(traceId) {
 }
 
 /* ---------- 深度研究模式（Planner → Workers → Critic → 审批 → Synthesizer） ---------- */
-const RESEARCH_STORAGE_KEY = "alphalens_research_run_id";
+const RESEARCH_STORAGE_PREFIX = "alphalens_research_run_id_";
 const RESEARCH_NODES = ["planner", "workers", "critic", "approval", "synthesizer"];
 const RESEARCH_TERMINAL = ["completed", "cancelled", "failed"];
 
-function readResearchRunId() {
+// 进行中的 run_id 按 domain 分键存储，切域或发起新研究绝不覆盖其它域的活动 run
+function researchStorageKey(domain) {
+  return `${RESEARCH_STORAGE_PREFIX}${domain || currentDomain()}`;
+}
+
+function readResearchRunId(domain) {
   try {
-    return window.localStorage.getItem(RESEARCH_STORAGE_KEY) || "";
+    return window.localStorage.getItem(researchStorageKey(domain)) || "";
   } catch (e) {
     return "";
   }
 }
 
-function storeResearchRunId(runId) {
+function storeResearchRunId(runId, domain) {
   try {
-    window.localStorage.setItem(RESEARCH_STORAGE_KEY, runId);
+    window.localStorage.setItem(researchStorageKey(domain), runId);
   } catch (e) {
     /* 隐私模式下不可用，忽略 */
   }
 }
 
-function clearResearchRunId() {
+function clearResearchRunId(domain) {
   try {
-    window.localStorage.removeItem(RESEARCH_STORAGE_KEY);
+    window.localStorage.removeItem(researchStorageKey(domain));
   } catch (e) {
     /* 忽略 */
   }
+}
+
+// 研究进度卡片同样按域取值，避免其它域的轮询回填覆盖本域卡片
+function researchCardFor(domain) {
+  return state.researchCards[domain || currentDomain()] || null;
+}
+
+function setResearchCard(domain, card) {
+  const key = domain || currentDomain();
+  if (card) state.researchCards[key] = card;
+  else delete state.researchCards[key];
 }
 
 function renderResearchProgress(currentNode, status) {
@@ -1123,10 +1157,11 @@ function fmtResearchBlock(value) {
   return escHtml(typeof value === "string" ? value : JSON.stringify(value, null, 2));
 }
 
-function showResearchApproval(data, card) {
+function showResearchApproval(data, card, domain) {
   const el = $("#research-approval-card");
   if (!el) return;
-  const runId = data.run_id || data.research_run_id || readResearchRunId();
+  const runDomain = domain || currentDomain();
+  const runId = data.run_id || data.research_run_id || readResearchRunId(runDomain);
   const findings = data.worker_findings || data.findings || [];
   const findingsText = Array.isArray(findings)
     ? findings
@@ -1159,14 +1194,49 @@ function showResearchApproval(data, card) {
       <span class="approval-loading badge-muted"></span>
     </div>
   `;
-  el.querySelector(".approval-approve").addEventListener("click", () => resumeResearch(runId, true));
-  el.querySelector(".approval-cancel").addEventListener("click", () => resumeResearch(runId, false));
-  state.activeResearchCard = card || state.activeResearchCard;
+  el.querySelector(".approval-approve").addEventListener("click", () =>
+    resumeResearch(runId, true, runDomain)
+  );
+  el.querySelector(".approval-cancel").addEventListener("click", () =>
+    resumeResearch(runId, false, runDomain)
+  );
+  if (card) setResearchCard(runDomain, card);
 }
 
-async function resumeResearch(runId, approved) {
+async function refreshResearchState(runId, domain, card) {
+  // 主动拉一次最新状态：409 等冲突后用后端真值重渲染，绝不继续沿用过期审批卡
+  const runDomain = domain || currentDomain();
+  try {
+    const res = await fetch(`/api/research/${encodeURIComponent(runId)}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const status = String(data.status || "").toLowerCase();
+    const target = card || researchCardFor(runDomain);
+    renderResearchProgress(data.current_node, data.status);
+    if (RESEARCH_TERMINAL.includes(status)) {
+      clearResearchRunId(runDomain);
+      const approvalEl = $("#research-approval-card");
+      if (approvalEl) approvalEl.classList.add("hidden");
+      renderResearchResult(data, target);
+      return data;
+    }
+    if (status === "waiting_approval") {
+      storeResearchRunId(runId, runDomain);
+      showResearchApproval(data, target, runDomain);
+      return data;
+    }
+    if (target) setResearchCard(runDomain, target);
+    await pollResearchRun(runId, target, 0, runDomain);
+    return data;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function resumeResearch(runId, approved, domain) {
   const el = $("#research-approval-card");
   if (!el || !runId) return;
+  const runDomain = domain || currentDomain();
   const buttons = el.querySelectorAll("button");
   const hint = el.querySelector(".approval-loading");
   buttons.forEach((b) => (b.disabled = true));
@@ -1179,27 +1249,36 @@ async function resumeResearch(runId, approved) {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(
-        res.status === 404
-          ? "resume 接口尚未挂载（404）"
-          : err.detail || `HTTP ${res.status}`
-      );
+      if (res.status === 409) {
+        // 另一处已提交审批 / 状态已变化：当前审批卡已过期，禁用后按后端最新状态重渲染
+        if (hint) hint.textContent = "另一处已提交审批/状态已变化，本审批卡已失效";
+        el.dataset.stale = "1";
+        buttons.forEach((b) => (b.disabled = true));
+        await refreshResearchState(runId, runDomain, researchCardFor(runDomain));
+        return;
+      }
+      if (res.status === 404) {
+        throw new Error(err.detail || "resume 接口尚未挂载（404）");
+      }
+      throw new Error(err.detail || `HTTP ${res.status}`);
     }
     const data = await res.json();
     el.classList.add("hidden");
     renderResearchProgress(data.current_node, data.status);
     const status = String(data.status || "").toLowerCase();
-    if (!state.activeResearchCard) {
-      state.activeResearchCard = createAssistantCard();
+    let card = researchCardFor(runDomain);
+    if (!card) {
+      card = createAssistantCard();
+      setResearchCard(runDomain, card);
     }
     if (RESEARCH_TERMINAL.includes(status)) {
-      clearResearchRunId();
-      renderResearchResult(data, state.activeResearchCard);
+      clearResearchRunId(runDomain);
+      renderResearchResult(data, card);
     } else if (status === "waiting_approval") {
-      storeResearchRunId(runId);
-      showResearchApproval(data, state.activeResearchCard);
+      storeResearchRunId(runId, runDomain);
+      showResearchApproval(data, card, runDomain);
     } else {
-      await pollResearchRun(runId, state.activeResearchCard, 0);
+      await pollResearchRun(runId, card, 0, runDomain);
     }
   } catch (e) {
     buttons.forEach((b) => (b.disabled = false));
@@ -1213,7 +1292,15 @@ function renderResearchSpanHint(el, data, status) {
   wrap.className = "research-span-hint";
   const note = document.createElement("div");
   note.className = "badge-muted";
-  note.textContent = "本次研究 Span 已写入 Trace，可在 Trace 面板查看瀑布图";
+  // 严格区分已落盘 / 落盘失败 / 缺失未知三态，绝不把缺标志误报为已保存
+  const flag = data ? data.trace_persisted : undefined;
+  if (flag === true) {
+    note.textContent = "本次研究 Span 已写入 Trace，可在 Trace 面板查看瀑布图";
+  } else if (flag === false) {
+    note.textContent = "本次研究 Trace 落盘失败，仅展示内存 Span";
+  } else {
+    note.textContent = "本次研究 Trace 落盘状态未知，当前仅展示内存 Span";
+  }
   wrap.appendChild(note);
   el.appendChild(wrap);
   const spans = Array.isArray(data.spans) ? data.spans : [];
@@ -1254,7 +1341,8 @@ function renderResearchResult(data, card) {
   }
 }
 
-async function pollResearchRun(runId, card, attempt) {
+async function pollResearchRun(runId, card, attempt, domain) {
+  const runDomain = domain || currentDomain();
   const maxAttempts = 150;
   for (let i = 0; i < maxAttempts; i++) {
     await new Promise((r) => setTimeout(r, 1200));
@@ -1266,7 +1354,7 @@ async function pollResearchRun(runId, card, attempt) {
       return;
     }
     if (!res.ok) {
-      clearResearchRunId();
+      clearResearchRunId(runDomain);
       if (card) {
         card.answerEl.innerHTML = `<p style="color:#f87171;">查询研究进度失败：${
           res.status === 404 ? "接口尚未挂载（404）" : `HTTP ${res.status}`
@@ -1281,12 +1369,12 @@ async function pollResearchRun(runId, card, attempt) {
     }
     const status = String(data.status || "").toLowerCase();
     if (status === "waiting_approval") {
-      storeResearchRunId(runId);
-      showResearchApproval(data, card);
+      storeResearchRunId(runId, runDomain);
+      showResearchApproval(data, card, runDomain);
       return;
     }
     if (RESEARCH_TERMINAL.includes(status)) {
-      clearResearchRunId();
+      clearResearchRunId(runDomain);
       const approvalEl = $("#research-approval-card");
       if (approvalEl) approvalEl.classList.add("hidden");
       renderResearchResult(data, card);
@@ -1304,8 +1392,11 @@ async function sendDeepResearch(question) {
   $("#sendBtn").disabled = true;
   appendUserBubble(question);
   const card = createAssistantCard();
-  state.activeResearchCard = card;
+  // 记录发起域：本次研究的存储键与卡片都只落在本域，切域不互相覆盖
+  const domain = $("#domainSelect").value;
+  setResearchCard(domain, card);
   card.traceSummary.textContent = "深度研究模式 · 正在启动多节点编排...";
+  const modeSelect = $("#modeSelect");
 
   try {
     const res = await fetch("/api/research/start", {
@@ -1313,9 +1404,11 @@ async function sendDeepResearch(question) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         question,
-        domain: $("#domainSelect").value,
+        domain,
         session_id: state.sessionId,
         require_approval: true,
+        // 页面有检索模式选择器时才透传，没有就不硬编码默认值
+        ...(modeSelect && modeSelect.value ? { mode: modeSelect.value } : {}),
       }),
     });
     if (!res.ok) {
@@ -1329,21 +1422,21 @@ async function sendDeepResearch(question) {
     const data = await res.json();
     const runId = data.run_id || data.research_run_id;
     if (!runId) throw new Error("后端未返回 run_id");
-    storeResearchRunId(runId);
+    storeResearchRunId(runId, domain);
     card.traceBox.classList.remove("hidden");
     renderResearchProgress(data.current_node || "planner", data.status || "running");
     const status = String(data.status || "").toLowerCase();
     if (status === "waiting_approval") {
-      showResearchApproval(data, card);
+      showResearchApproval(data, card, domain);
     } else if (RESEARCH_TERMINAL.includes(status)) {
-      clearResearchRunId();
+      clearResearchRunId(domain);
       renderResearchResult(data, card);
     } else {
-      await pollResearchRun(runId, card, 0);
+      await pollResearchRun(runId, card, 0, domain);
     }
   } catch (e) {
     card.answerEl.innerHTML = `<p style="color:#f87171;">深度研究启动失败：${escHtml(e.message)}</p>`;
-    clearResearchRunId();
+    clearResearchRunId(domain);
   } finally {
     state.streaming = false;
     $("#sendBtn").disabled = false;
@@ -1352,22 +1445,34 @@ async function sendDeepResearch(question) {
 }
 
 async function restoreResearchRun() {
-  const runId = readResearchRunId();
+  // 只恢复当前域那条活动 run，绝不把其它域的运行搬进当前卡片
+  const domain = currentDomain();
+  const runId = readResearchRunId(domain);
   if (!runId) return;
   try {
     const res = await fetch(`/api/research/${encodeURIComponent(runId)}`);
     if (!res.ok) {
-      clearResearchRunId();
+      clearResearchRunId(domain);
       return;
     }
     const data = await res.json();
     const status = String(data.status || "").toLowerCase();
     if (RESEARCH_TERMINAL.includes(status)) {
-      clearResearchRunId();
+      clearResearchRunId(domain);
       return;
     }
     renderResearchProgress(data.current_node, data.status);
-    if (status === "waiting_approval") showResearchApproval(data, null);
+    let card = researchCardFor(domain);
+    if (!card) {
+      card = createAssistantCard();
+      setResearchCard(domain, card);
+    }
+    if (status === "waiting_approval") {
+      showResearchApproval(data, card, domain);
+      return;
+    }
+    // 运行中的研究：渲染进度条后自动接上轮询，直到暂停审批或终态才停
+    await pollResearchRun(runId, card, 0, domain);
   } catch (e) {
     /* 后端未挂载时静默降级，不影响普通问答 */
   }
@@ -1415,15 +1520,28 @@ function renderMemoryList(items) {
 async function loadMemories() {
   const badge = $("#memoryDomainBadge");
   const domain = currentDomain();
+  const prevDomain = badge ? badge.textContent : "";
   if (badge) badge.textContent = domain;
+  if (prevDomain && prevDomain !== domain) {
+    state.memories = [];
+    renderMemoryList([]);
+  }
+  const req = ++state.memoryReqSeq;
+  const seq = state.domainSeq;
   try {
     const res = await fetch(`${MEMORY_API}?domain=${encodeURIComponent(domain)}`);
+    // 更晚的请求已发出、或期间切过工作区 → 本次响应作废，绝不回填旧域记忆
+    if (req !== state.memoryReqSeq || seq !== state.domainSeq) return;
     if (!res.ok) throw new Error(String(res.status));
     const data = await res.json();
+    if (req !== state.memoryReqSeq || seq !== state.domainSeq) return;
     const items = Array.isArray(data) ? data : data.memories || data.items || [];
+    state.memories = items;
     setMemoryStatus(`共 ${items.length} 条`);
     renderMemoryList(items);
   } catch (e) {
+    if (req !== state.memoryReqSeq || seq !== state.domainSeq) return;
+    state.memories = [];
     setMemoryStatus("记忆接口未就绪");
     renderMemoryList([]);
   }
@@ -1433,6 +1551,8 @@ async function addMemory() {
   const input = $("#memoryContent");
   const content = (input && input.value ? input.value : "").trim();
   if (!content) return;
+  const targetDomain = currentDomain();
+  const seq = state.domainSeq;
   const category = ($("#memoryCategory") && $("#memoryCategory").value) || "fact";
   const btn = $("#memoryAddBtn");
   if (btn) btn.disabled = true;
@@ -1440,16 +1560,19 @@ async function addMemory() {
     const res = await fetch(MEMORY_API, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ domain: currentDomain(), content, category }),
+      body: JSON.stringify({ domain: targetDomain, content, category }),
     });
+    if (seq !== state.domainSeq) return;
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
+      if (seq !== state.domainSeq) return;
       setMemoryStatus(res.status === 404 ? "记忆接口未就绪" : err.detail || `保存失败 (HTTP ${res.status})`);
       return;
     }
     if (input) input.value = "";
     await loadMemories();
   } catch (e) {
+    if (seq !== state.domainSeq) return;
     setMemoryStatus("记忆接口未就绪");
   } finally {
     if (btn) btn.disabled = false;
@@ -1458,16 +1581,25 @@ async function addMemory() {
 
 async function deleteMemory(memoryId) {
   if (!memoryId) return;
+  const targetDomain = currentDomain();
+  const seq = state.domainSeq;
   if (!window.confirm("确认删除这条记忆？")) return;
+  if (seq !== state.domainSeq) return;
   try {
-    const res = await fetch(`${MEMORY_API}/${encodeURIComponent(memoryId)}`, { method: "DELETE" });
+    const res = await fetch(
+      `${MEMORY_API}/${encodeURIComponent(memoryId)}?domain=${encodeURIComponent(targetDomain)}`,
+      { method: "DELETE" }
+    );
+    if (seq !== state.domainSeq) return;
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
+      if (seq !== state.domainSeq) return;
       setMemoryStatus(res.status === 404 ? "记忆不存在或接口未就绪" : err.detail || `删除失败 (HTTP ${res.status})`);
       return;
     }
     await loadMemories();
   } catch (e) {
+    if (seq !== state.domainSeq) return;
     setMemoryStatus("记忆接口未就绪");
   }
 }

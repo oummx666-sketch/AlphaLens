@@ -201,9 +201,11 @@ class AlphaLensMCPServer:
 
     @staticmethod
     def _registry_for(container: AppContainer, domain: str) -> ToolRegistry:
-        """复用 AppContainer 的只读插件装配与 ToolRegistry 安全异常边界（严禁暴露写记忆工具）。"""
+        """复用 AppContainer 的只读插件装配与强制域隔离边界（严禁暴露写记忆工具，绝不先截断再按域裁剪）。"""
         return container.build_agent(
-            domain=domain, include_memory_tools=False
+            domain=domain,
+            include_memory_tools=False,
+            strict_domain_isolation=True,
         ).tool_registry
 
     async def _tools_list(self, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -217,7 +219,7 @@ class AlphaLensMCPServer:
         tools: List[Dict[str, Any]] = []
         for domain in domains:
             plugin = container.get_plugin(domain)
-            registry = self._registry_for(container, domain)
+            registry = await asyncio.to_thread(self._registry_for, container, domain)
             for item in registry.to_openai_tools():
                 function = item["function"]
                 original_name = str(function["name"])
@@ -340,17 +342,21 @@ class AlphaLensMCPServer:
             raise _invalid_params("params.domain 与 arguments.domain 不一致")
 
         container = self._get_container()
-        domain, tool_name, registry = self._resolve_tool(
-            container, name, explicit_domain
+        domain, tool_name, registry = await asyncio.to_thread(
+            self._resolve_tool, container, name, explicit_domain
         )
         if tool_name == "read_page":
             doc_id = str(arguments.get("doc_id") or "").strip()
             if not doc_id:
                 raise _invalid_params("read_page 需要 doc_id")
-            self._assert_document_domain(container, domain, doc_id)
+            await asyncio.to_thread(
+                self._assert_document_domain, container, domain, doc_id
+            )
 
         result, latency_ms = await registry.execute(tool_name, arguments)
-        result = self._enforce_result_domain(container, domain, tool_name, result)
+        result = await asyncio.to_thread(
+            self._enforce_result_domain, container, domain, tool_name, result
+        )
         public_result = _clean_tool_result(result)
         return {
             "content": [
@@ -367,7 +373,8 @@ class AlphaLensMCPServer:
     async def _resources_list(self, params: Dict[str, Any]) -> Dict[str, Any]:
         raw_domain = params.get("domain")
         container, selected = self._container_and_domain(raw_domain)
-        docs = container.sqlite_store.list_documents(
+        docs = await asyncio.to_thread(
+            container.sqlite_store.list_documents,
             only_indexed=True,
             domain=selected if raw_domain not in (None, "") else None,
         )
@@ -440,7 +447,9 @@ class AlphaLensMCPServer:
             raise _invalid_params("resources/read 需要字符串 uri")
         domain, doc_id, query = self._parse_document_uri(uri)
         container, _ = self._container_and_domain(domain)
-        doc = self._assert_document_domain(container, domain, doc_id)
+        doc = await asyncio.to_thread(
+            self._assert_document_domain, container, domain, doc_id
+        )
         public_doc = _public_document(doc)
         metadata = public_doc["metadata"]
         payload: Dict[str, Any] = {
@@ -452,7 +461,7 @@ class AlphaLensMCPServer:
 
         page_args = self._page_arguments(query)
         if page_args is not None:
-            registry = self._registry_for(container, domain)
+            registry = await asyncio.to_thread(self._registry_for, container, domain)
             result, _ = await registry.execute(
                 "read_page", {"doc_id": doc_id, **page_args}
             )

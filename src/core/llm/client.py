@@ -209,15 +209,19 @@ class LLMClient:
         max_tokens: int = 2000,
         model: Optional[str] = None,
     ) -> AsyncIterator[str]:
-        """流式文本输出，供 FastAPI SSE 端点使用。"""
-        async for ev in self.chat_stream_with_tools(
+        """流式文本输出，供 FastAPI SSE 端点使用；关闭外层时立即关闭内层以归还并发槽与熔断探测名额。"""
+        gen = self.chat_stream_with_tools(
             messages,
             temperature=temperature,
             max_tokens=max_tokens,
             model=model,
-        ):
-            if ev["type"] == "content":
-                yield ev["delta"]
+        )
+        try:
+            async for ev in gen:
+                if ev["type"] == "content":
+                    yield ev["delta"]
+        finally:
+            await gen.aclose()
 
     async def chat_stream_with_tools(
         self,
@@ -327,6 +331,9 @@ class LLMClient:
                     if slot["name"]
                 ]
                 latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                # 完成事件发出前先结算并释放，避免消费者在 done 处关闭时误留探测。
+                self.circuit_breaker.record_success(permit)
+                self.circuit_breaker.release(permit)
                 yield {
                     "type": "done",
                     "response": LLMResponse(
@@ -338,7 +345,6 @@ class LLMClient:
                         finish_reason=finish_reason,
                     ),
                 }
-                self.circuit_breaker.record_success(permit)
                 return
             except CircuitOpenError:
                 raise
@@ -349,7 +355,14 @@ class LLMClient:
                 # 一旦已经向客户端吐出正文 token，不能重试以免重复输出
                 if emitted_any or not _is_retryable(exc) or attempt >= self.max_retries - 1:
                     raise
+                # 退避等待不得占用并发槽或半开探测名额。
+                if permit is not None:
+                    self.circuit_breaker.release(permit)
                 await asyncio.sleep(2 ** attempt)
+            except (asyncio.CancelledError, GeneratorExit):
+                if permit is not None:
+                    self.circuit_breaker.cancel(permit)
+                raise
             finally:
                 if permit is not None:
                     self.circuit_breaker.release(permit)

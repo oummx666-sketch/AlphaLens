@@ -9,14 +9,19 @@ import re
 import uuid
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from src.core.llm import LLMClient
 from src.core.observability import Span, SpanCollector
 from src.core.storage import SQLiteStore
 
-from .graph import Interrupt, SQLiteCheckpointer, StateGraph
-from .grounding import verify_answer_grounding
+from .graph import ClaimLostError, Interrupt, SQLiteCheckpointer, StateGraph
+from .grounding import (
+    extract_evidence_texts_from_tool_result,
+    verify_answer_grounding,
+)
 from .guardrails import sanitize_tool_output, wrap_untrusted_evidence
 from .tools import ToolRegistry
 
@@ -135,28 +140,91 @@ def _source_key(source: Dict[str, Any]) -> str:
     )
 
 
-_COLLECTION_KEYS = ("snippets", "rows", "items", "documents", "pages")
+# 仅描述本次检索的元信息键：无论取值如何都不构成"实质证据"
+_META_KEYS = frozenset(
+    {
+        "query",
+        "sql",
+        "columns",
+        "total",
+        "count",
+        "row_count",
+        "mode",
+        "domain",
+        "degraded",
+        "filters",
+        "auto_filters_applied",
+        "filter_fallback",
+        "dropped_filters",
+        "fallback_note",
+        "rerank_degraded",
+        "limit",
+        "top_k",
+        "message",
+        "warning",
+        "truncated",
+        "ok",
+        "error",
+        "latency_ms",
+        "tool",
+        "arguments",
+        "expression",
+        "rank",
+        "page",
+        "score",
+        "total_pages",
+        "page_range",
+    }
+)
+# 承载业务载荷的集合键：为空即说明本次检索 0 命中
+_COLLECTION_KEYS = ("snippets", "rows", "items", "documents", "pages", "results")
+
+
+def _is_blank(value: Any) -> bool:
+    """空字符串 / 空集合 / None / False / 0 均视为"没有内容"。"""
+    if value is None:
+        return True
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (list, tuple, set, dict)):
+        return len(value) == 0
+    if isinstance(value, (int, float)):
+        return value == 0
+    return False
+
+
+def _payload_has_content(payload: Dict[str, Any]) -> bool:
+    """只留非元信息键后再判"有没有内容"；若存在业务集合键，严格以集合是否非空为准。"""
+    business = {
+        str(key): value
+        for key, value in payload.items()
+        if str(key) not in _META_KEYS and not str(key).startswith("_")
+    }
+    if not business:
+        return False
+    collections = {k: v for k, v in business.items() if k in _COLLECTION_KEYS}
+    if collections:
+        # 业务集合键存在（snippets/rows/items/...）时，全空即 0 命中，绝不拿回退说明/元信息兜底
+        return any(not _is_blank(value) for value in collections.values())
+    return any(not _is_blank(value) for value in business.values())
 
 
 def _has_substantive_evidence(finding: Optional[Dict[str, Any]]) -> bool:
-    """校验 worker 结果不仅 ok=True，而且确实返回了非空实质数据（拦住 0 命中假阳性）。"""
-    if not finding or not finding.get("ok"):
+    """校验 worker 结果不仅 ok=True，而且确实返回了非空实质数据（拦住 0 命中假阳性）。
+
+    兼容两种形态：工具原始结果平铺（{"ok": True, "snippets": [...]}）与
+    worker finding 包装（{"ok": True, "task_id": ..., "result": {...}}）。
+    """
+    if not isinstance(finding, dict) or finding.get("ok") is not True:
         return False
     result = finding.get("result")
-    if not isinstance(result, dict) or not result:
-        return False
-    payload = {k: v for k, v in result.items() if k != "ok" and not k.startswith("_")}
-    if not payload:
-        return False
-    collection_vals = [payload[k] for k in _COLLECTION_KEYS if k in payload and isinstance(payload[k], list)]
-    if collection_vals and not any(len(lst) > 0 for lst in collection_vals):
-        # 例如 {"ok": True, "snippets": [], "total": 0} 属于空检索，需触发 Critic 补充重查
-        non_meta = {
-            k: v for k, v in payload.items()
-            if k not in _COLLECTION_KEYS and k not in ("total", "count", "mode", "domain", "degraded")
-        }
-        return any(bool(v) for v in non_meta.values())
-    return True
+    if isinstance(result, dict):
+        if result.get("ok") is False:
+            return False
+        return _payload_has_content(result)
+    return _payload_has_content(finding)
 
 
 class DeepResearchWorkflow:
@@ -224,13 +292,56 @@ class DeepResearchWorkflow:
             attrs={"run_id": run_id, "domain": domain, "resumed": False, "segment": 1},
         )
         token = _CURRENT_RUN_SPANS.set(runtime)
+        claim_holder: Dict[str, Any] = {}
+        cancelled_exc = False
         try:
             result = await self.graph.ainvoke(
-                state, run_id=run_id, session_id=sid, domain=domain
+                state,
+                run_id=run_id,
+                session_id=sid,
+                domain=domain,
+                defer_terminal_commit=True,
+                claim_holder=claim_holder,
             )
+        except asyncio.CancelledError:
+            cancelled_exc = True
+            if runtime.root is not None:
+                runtime.root.status = "error"
+            raise
         finally:
-            runtime.collector.end_span(runtime.root)
+            runtime.collector.end_span(
+                runtime.root, status="error" if cancelled_exc else "ok"
+            )
             _CURRENT_RUN_SPANS.reset(token)
+            if cancelled_exc and claim_holder.get("claim_token"):
+                latest = await asyncio.shield(
+                    asyncio.to_thread(self.checkpointer.load, run_id)
+                )
+                c_state = claim_holder.get("cancelled_state") or (
+                    (latest or {}).get("state") if isinstance(latest, dict) else None
+                )
+                if isinstance(c_state, dict):
+                    cancel_result = {
+                        "run_id": run_id,
+                        "status": "failed",
+                        "current_node": str(
+                            claim_holder.get("cancelled_node")
+                            or (latest or {}).get("current_node")
+                            or "planner"
+                        ),
+                        "state": c_state,
+                        "error": str(
+                            claim_holder.get("cancelled_error")
+                            or c_state.get("error")
+                            or "CancelledError: 研究执行被取消"
+                        ),
+                        "_claim_token": str(claim_holder["claim_token"]),
+                    }
+                    await asyncio.shield(
+                        self._finalize(
+                            sid, domain, cancel_result, runtime, raise_on_claim_lost=False
+                        )
+                    )
         await self._finalize(sid, domain, result, runtime)
         return self._public_result(result)
 
@@ -260,14 +371,54 @@ class DeepResearchWorkflow:
             attrs={"run_id": run_id, "domain": domain, "resumed": True, "segment": segment},
         )
         token = _CURRENT_RUN_SPANS.set(runtime)
+        claim_holder: Dict[str, Any] = {}
+        cancelled_exc = False
         try:
             result = await self.graph.aresume(
                 run_id,
                 {"approved": bool(approved), "feedback": (feedback or "").strip()},
+                defer_terminal_commit=True,
+                claim_holder=claim_holder,
             )
+        except asyncio.CancelledError:
+            cancelled_exc = True
+            if runtime.root is not None:
+                runtime.root.status = "error"
+            raise
         finally:
-            runtime.collector.end_span(runtime.root)
+            runtime.collector.end_span(
+                runtime.root, status="error" if cancelled_exc else "ok"
+            )
             _CURRENT_RUN_SPANS.reset(token)
+            if cancelled_exc and (run_id or "").strip() and claim_holder.get("claim_token"):
+                latest = await asyncio.shield(
+                    asyncio.to_thread(self.checkpointer.load, run_id)
+                )
+                c_state = claim_holder.get("cancelled_state") or (
+                    (latest or {}).get("state") if isinstance(latest, dict) else None
+                )
+                if isinstance(c_state, dict):
+                    cancel_result = {
+                        "run_id": run_id,
+                        "status": "failed",
+                        "current_node": str(
+                            claim_holder.get("cancelled_node")
+                            or (latest or {}).get("current_node")
+                            or "approval_gate"
+                        ),
+                        "state": c_state,
+                        "error": str(
+                            claim_holder.get("cancelled_error")
+                            or c_state.get("error")
+                            or "CancelledError: 恢复执行被取消"
+                        ),
+                        "_claim_token": str(claim_holder["claim_token"]),
+                    }
+                    await asyncio.shield(
+                        self._finalize(
+                            sid, domain, cancel_result, runtime, raise_on_claim_lost=False
+                        )
+                    )
         await self._finalize(sid, domain, result, runtime)
         return self._public_result(result)
 
@@ -287,8 +438,10 @@ class DeepResearchWorkflow:
         domain: str,
         result: Dict[str, Any],
         runtime: _RunSpanState,
+        *,
+        raise_on_claim_lost: bool = True,
     ) -> None:
-        """收口 Span/Usage 到对外结果；终态时异步落盘 Trace，失败只告警。"""
+        """封存根段后在单一原子锁/事务临界区内验令牌、写 Trace 并一次性发布终态与标志。"""
         status = str(result.get("status") or "")
         if status == "failed" and runtime.root is not None:
             runtime.root.status = "error"
@@ -299,57 +452,130 @@ class DeepResearchWorkflow:
             return
         state["spans"] = spans
         state["usage"] = usage
-        # 审批暂停时 root span 在 Interrupt 之后才结束，需把完整 duration_ms 回写 checkpoint，
-        # 保证跨进程重启续跑后第 1 段根 Span 耗时真实非零。
+        if result.get("error") and not state.get("error"):
+            state["error"] = result["error"]
+
+        run_id = str(result["run_id"])
+        current_node = str(result.get("current_node") or "approval_gate")
+        claim_token = str(result.get("_claim_token") or "") or None
+        interrupt_payload = result.get("interrupt") if status == "waiting_approval" else None
+
         if status == "waiting_approval":
-            try:
-                await asyncio.to_thread(
-                    self.checkpointer.save,
-                    str(result["run_id"]),
-                    session_id=str(session_id or ""),
-                    domain=domain,
-                    status="waiting_approval",
-                    current_node=str(result.get("current_node") or "approval_gate"),
-                    state=state,
-                    interrupt=result.get("interrupt"),
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("审批暂停 Span 回写 checkpoint 失败（已跳过）: %s", exc)
-            return
-        if self.sqlite_store is None or status not in TERMINAL_STATUSES:
-            return
-        findings = [item for item in state.get("worker_findings") or [] if isinstance(item, dict)]
-        tool_steps = [
-            {
-                "step": index,
-                "tool_name": str(item.get("tool") or ""),
-                "ok": bool(item.get("ok")),
-                "latency_ms": float(item.get("latency_ms") or 0.0),
-                "arguments": {"query": item.get("query", "")},
-            }
-            for index, item in enumerate(findings, 1)
-        ]
-        try:
-            await asyncio.to_thread(
-                self.sqlite_store.save_trace,
-                trace_id=str(state.get("trace_id") or ""),
-                session_id=session_id,
-                question=str(state.get("question") or ""),
-                rewritten_query=None,
-                tool_steps=tool_steps,
-                total_latency_ms=_span_end_ms(spans),
-                prompt_tokens=int(usage["prompt_tokens"]),
-                completion_tokens=int(usage["completion_tokens"]),
-                total_tokens=int(usage["total_tokens"]),
-                status=_TRACE_STATUS[status],
-                error_message=str(result.get("error") or "") or None,
-                grounding=state.get("grounding") or {},
-                spans=spans,
+            saved = await asyncio.to_thread(
+                self.checkpointer.save,
+                run_id,
+                session_id=str(session_id or ""),
                 domain=domain,
-                answer=str(state.get("answer") or "") or None,
+                status=status,
+                current_node=current_node,
+                state=state,
+                interrupt=interrupt_payload,
+                expected_claim_token=claim_token,
+                clear_claim=True,
             )
-        except Exception as exc:  # noqa: BLE001 - Trace 写失败绝不毁掉一次研究
-            logger.warning("深度研究 Trace 落盘失败（已跳过）: %s", exc)
+            if not saved and raise_on_claim_lost:
+                raise ClaimLostError(f"运行归属已失效，暂停快照回写被拒绝: {run_id}")
+            return
+
+        if status not in TERMINAL_STATUSES:
+            return
+
+        same_db_params = None
+        ext_writer = None
+        if self.sqlite_store is not None:
+            findings = [
+                item for item in state.get("worker_findings") or [] if isinstance(item, dict)
+            ]
+            tool_steps = [
+                {
+                    "step": index,
+                    "tool_name": str(item.get("tool") or ""),
+                    "ok": bool(item.get("ok")),
+                    "latency_ms": float(item.get("latency_ms") or 0.0),
+                    "arguments": {"query": item.get("query", "")},
+                }
+                for index, item in enumerate(findings, 1)
+            ]
+            trace_id = str(state.get("trace_id") or "")
+            question = str(state.get("question") or "")
+            total_latency_ms = _span_end_ms(spans)
+            prompt_tokens = int(usage["prompt_tokens"])
+            completion_tokens = int(usage["completion_tokens"])
+            total_tokens = int(usage["total_tokens"])
+            trace_status = _TRACE_STATUS[status]
+            error_message = str(result.get("error") or state.get("error") or "") or None
+            grounding = state.get("grounding") or {}
+            answer = str(state.get("answer") or "") or None
+
+            use_same_db = (
+                isinstance(self.sqlite_store, SQLiteStore)
+                and type(self.sqlite_store).save_trace is SQLiteStore.save_trace
+                and "save_trace" not in getattr(self.sqlite_store, "__dict__", {})
+                and Path(self.sqlite_store.db_path).resolve()
+                == Path(self.checkpointer.db_path).resolve()
+            )
+            if use_same_db:
+                same_db_params = (
+                    trace_id,
+                    session_id,
+                    question,
+                    None,
+                    json.dumps(tool_steps, ensure_ascii=False),
+                    round(float(total_latency_ms), 2),
+                    0.0,
+                    prompt_tokens,
+                    completion_tokens,
+                    total_tokens,
+                    trace_status,
+                    error_message,
+                    json.dumps(grounding, ensure_ascii=False),
+                    json.dumps(spans, ensure_ascii=False),
+                    domain,
+                    answer,
+                    datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                )
+            else:
+                store_ref = self.sqlite_store
+
+                def _write_external() -> None:
+                    store_ref.save_trace(
+                        trace_id=trace_id,
+                        session_id=session_id,
+                        question=question,
+                        rewritten_query=None,
+                        tool_steps=tool_steps,
+                        total_latency_ms=total_latency_ms,
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        total_tokens=total_tokens,
+                        status=trace_status,
+                        error_message=error_message,
+                        grounding=grounding,
+                        spans=spans,
+                        domain=domain,
+                        answer=answer,
+                    )
+
+                ext_writer = _write_external
+
+        committed, trace_persisted = await asyncio.to_thread(
+            self.checkpointer.commit_terminal_atomic,
+            run_id,
+            session_id=str(session_id or ""),
+            domain=domain,
+            status=status,
+            current_node=current_node,
+            state=state,
+            expected_claim_token=claim_token,
+            same_db_trace_params=same_db_params,
+            external_trace_writer=ext_writer,
+        )
+        if not committed:
+            if raise_on_claim_lost:
+                raise ClaimLostError(f"运行归属已失效，终态与 Trace 提交被拒绝: {run_id}")
+            return
+        if trace_persisted is False:
+            logger.warning("深度研究 Trace 落盘失败（已原子记录 trace_persisted=False）")
 
     def get_state(self, run_id: str) -> Optional[Dict[str, Any]]:
         if not run_id or not run_id.strip():
@@ -387,7 +613,12 @@ class DeepResearchWorkflow:
             tasks = self._normalize_tasks(_json_object(response.content).get("tasks"), names)
             if len(tasks) < 2:
                 tasks.extend(self._fallback_tasks(state["question"], names)[len(tasks):])
-            state["plan"] = tasks[:4]
+            # 补齐后统一重排唯一 task_1..task_N，杜绝首项无效时出现重复 task_2
+            normalized_plan = [
+                {**dict(task), "id": f"task_{idx}"}
+                for idx, task in enumerate(tasks[:4], 1)
+            ]
+            state["plan"] = normalized_plan
             span.attrs["task_count"] = len(state["plan"])
         return {
             "plan": state["plan"],
@@ -453,7 +684,7 @@ class DeepResearchWorkflow:
                         attrs={"tool": finding.get("tool", ""), "matched_rules": injection_hits},
                     ):
                         pass
-                evidence.append(json.dumps(clean_result, ensure_ascii=False, default=str))
+                evidence.extend(extract_evidence_texts_from_tool_result(clean_result))
                 for source in clean_result.get("_sources", []):
                     if isinstance(source, dict):
                         sources.setdefault(_source_key(source), source)
@@ -469,6 +700,8 @@ class DeepResearchWorkflow:
         self, task: Dict[str, Any], collector: Optional[SpanCollector] = None
     ) -> Dict[str, Any]:
         name = task.get("tool") or ""
+        # 补查任务记回原始题号，Critic 才能始终以原计划为分母统计覆盖率
+        origin_task_id = str(task.get("origin_task_id") or task["id"])
         span = (
             collector.start_span(
                 "worker.task",
@@ -487,7 +720,8 @@ class DeepResearchWorkflow:
                 span.attrs["ok"] = False
                 collector.end_span(span, status="error")
             return {
-                "task_id": task["id"], "query": task["query"], "tool": "",
+                "task_id": task["id"], "origin_task_id": origin_task_id,
+                "query": task["query"], "tool": "",
                 "ok": False, "latency_ms": 0.0,
                 "result": {"ok": False, "error": "没有可用工具"},
             }
@@ -499,6 +733,7 @@ class DeepResearchWorkflow:
             collector.end_span(span, status="ok" if result.get("ok", True) else "error")
         return {
             "task_id": task["id"],
+            "origin_task_id": origin_task_id,
             "query": task["query"],
             "tool": name,
             "ok": bool(result.get("ok", True)),
@@ -509,20 +744,23 @@ class DeepResearchWorkflow:
     async def _critic(self, state: Dict[str, Any]) -> Dict[str, Any]:
         runtime = self._runtime()
         collector = runtime.collector
-        tasks = state.get("active_tasks") or state["plan"]
-        latest = {
-            item["task_id"]: item
-            for item in state.get("worker_findings", [])
-            if item.get("task_id") in {task["id"] for task in tasks}
-        }
+        # 覆盖率分母恒为原始计划，补查只覆盖对应原题的判定，不再缩小分母
+        plan_tasks = [task for task in state.get("plan") or [] if isinstance(task, dict)]
+        by_origin: Dict[str, Dict[str, Any]] = {}
+        for item in state.get("worker_findings") or []:
+            if not isinstance(item, dict):
+                continue
+            origin = str(item.get("origin_task_id") or item.get("task_id") or "")
+            if origin:
+                by_origin[origin] = item  # 同一原题的补查结果后到覆盖先到
         with collector.span("critic", kind="grounding") as span:
             missing_task_ids = [
                 task["id"]
-                for task in tasks
-                if not _has_substantive_evidence(latest.get(task["id"]))
+                for task in plan_tasks
+                if not _has_substantive_evidence(by_origin.get(task["id"]))
             ]
-            covered = len(tasks) - len(missing_task_ids)
-            coverage = round(covered / len(tasks), 4) if tasks else 0.0
+            covered = len(plan_tasks) - len(missing_task_ids)
+            coverage = round(covered / len(plan_tasks), 4) if plan_tasks else 0.0
 
             # 不再用工具结果自证工具结果；仅在已有待核验草稿时执行 grounding，否则明确延后至 Synthesizer 答案级核验
             draft_answer = str(state.get("draft_answer") or "").strip()
@@ -549,7 +787,7 @@ class DeepResearchWorkflow:
                 "passed": passed,
                 "coverage": coverage,
                 "covered_tasks": covered,
-                "total_tasks": len(tasks),
+                "total_tasks": len(plan_tasks),
                 "missing_tasks": missing_task_ids,
                 "grounding": grounding_dict,
                 "retry_count": retries,
@@ -558,7 +796,7 @@ class DeepResearchWorkflow:
             }
             updates: Dict[str, Any] = {"critic_report": report}
             if will_retry:
-                retry_tasks = self._supplemental_tasks(tasks, latest, retries + 1)
+                retry_tasks = self._supplemental_tasks(plan_tasks, by_origin, retries + 1)
                 report["supplemental_queries"].extend(task["query"] for task in retry_tasks)
                 updates.update(active_tasks=retry_tasks, retry_count=retries + 1)
             span.attrs.update(
@@ -576,15 +814,15 @@ class DeepResearchWorkflow:
     def _supplemental_tasks(
         tasks: List[Dict[str, Any]], latest: Dict[str, Any], retry: int
     ) -> List[Dict[str, Any]]:
+        # 只为未通过的原任务派生补查，已通过的任务绝不重复检索
         targets = [
             task for task in tasks if not _has_substantive_evidence(latest.get(task["id"]))
         ]
-        if not targets:
-            targets = tasks
         output: List[Dict[str, Any]] = []
         for index, task in enumerate(targets[:4], 1):
             item = dict(task)
             item["id"] = f"retry_{retry}_{index}"
+            item["origin_task_id"] = str(task.get("origin_task_id") or task["id"])
             item["query"] = f"{task['query']}；重新检索并核对缺失证据与数字"
             args = dict(task.get("arguments") or {})
             if "query" in args:
@@ -666,7 +904,8 @@ class DeepResearchWorkflow:
                 model=getattr(response, "model", "") or None,
             )
             answer = response.content.strip()
-            grounding = verify_answer_grounding(answer, state.get("evidence_texts", []))
+            # 生成与核验严格共享同一批截断后的证据，杜绝未展示给模型的尾部撑起核验通过
+            grounding = verify_answer_grounding(answer, [raw_evidence] if raw_evidence else [])
         return {
             "answer": answer,
             "grounding": grounding.to_dict(),
@@ -693,12 +932,15 @@ class DeepResearchWorkflow:
             "usage": state.get("usage", {}),
         }
         for key in ("session_id", "domain"):
-            if key in result:
+            if key in result and result[key] not in (None, ""):
                 output[key] = result[key]
-            elif key in state:
+            elif key in state and state[key] not in (None, ""):
                 output[key] = state[key]
-        if result.get("error"):
-            output["error"] = result["error"]
+        if "trace_persisted" in state and state["trace_persisted"] is not None:
+            output["trace_persisted"] = bool(state["trace_persisted"])
+        err_msg = result.get("error") or state.get("error")
+        if err_msg:
+            output["error"] = str(err_msg)
         return output
 
     def _public_result(self, result: Dict[str, Any]) -> Dict[str, Any]:

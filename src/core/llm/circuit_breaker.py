@@ -1,14 +1,5 @@
 # -*- coding: utf-8 -*-
-"""标准三态异步熔断器（closed → open → half_open）。
-
-设计目标：
-1. 纯标准库实现，零第三方依赖、零领域耦合，可被任意异步客户端复用。
-2. 只把「基础设施类失败」计入熔断：网络异常、超时、5xx、429；4xx 业务错一律不计，
-   避免一次参数写错就把整条 LLM 链路熔断。
-3. 熔断打开时立即抛 `CircuitOpenError` 快速失败，不占用线程、不产生额外计费。
-4. 内置 `asyncio.Semaphore` 并发闸门，防止熔断恢复瞬间被流量打穿。
-5. `snapshot()` 输出可直接 JSON 序列化的状态快照，供 /api/health 与 /api/stats 观测。
-"""
+"""标准三态异步熔断器（closed → open → half_open），支持代次与取消安全。"""
 from __future__ import annotations
 
 import asyncio
@@ -21,8 +12,6 @@ from typing import Any, AsyncIterator, Callable, Dict, Optional
 
 
 class CircuitState(str, Enum):
-    """熔断器三态。"""
-
     CLOSED = "closed"
     OPEN = "open"
     HALF_OPEN = "half_open"
@@ -44,31 +33,22 @@ class CircuitOpenError(RuntimeError):
 
 
 def _default_failure_predicate(exc: BaseException) -> bool:
-    """默认只把真实异常视为失败，熔断器自身的拒绝与控制流异常不计。"""
-    return not isinstance(exc, (CircuitOpenError, asyncio.CancelledError))
+    return not isinstance(exc, (CircuitOpenError, asyncio.CancelledError, GeneratorExit))
 
 
 @dataclass
 class _Permit:
-    """一次调用的放行凭证，用于把「成功/失败」精确归账到对应状态。"""
+    """一张凭证只属于签发它的状态代次，结算与释放均幂等。"""
 
+    generation: int
     half_open: bool = False
     settled: bool = False
+    released: bool = False
 
 
 @dataclass
 class AsyncCircuitBreaker:
-    """三态异步熔断门。
-
-    参数：
-        name: 熔断器名称，出现在异常与快照中。
-        failure_threshold: closed 态下连续失败多少次后打开（默认 5）。
-        recovery_timeout_sec: open 态冷却时长，超时后转 half_open 放行探测（默认 30s）。
-        half_open_max_calls: half_open 态同时允许的最大探测调用数（默认 1）。
-        max_concurrency: 并发闸门，限制同时在途调用数（默认 8）。
-        failure_predicate: 判定「该异常是否计入熔断」的谓词，默认排除 CircuitOpenError。
-        clock: 单调时钟，便于测试注入。
-    """
+    """三态异步熔断门；状态迁移递增代次，隔离旧在途请求的迟到回调。"""
 
     name: str = "llm"
     failure_threshold: int = 5
@@ -79,6 +59,7 @@ class AsyncCircuitBreaker:
     clock: Callable[[], float] = time.monotonic
 
     _state: CircuitState = field(default=CircuitState.CLOSED, init=False)
+    _generation: int = field(default=0, init=False)
     _consecutive_failures: int = field(default=0, init=False)
     _half_open_granted: int = field(default=0, init=False)
     _half_open_in_flight: int = field(default=0, init=False)
@@ -93,7 +74,6 @@ class AsyncCircuitBreaker:
     _semaphore: Any = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        # 状态迁移不加锁会让并发探测互相覆盖，这里用最轻量的互斥锁保护纯内存临界区
         self._lock = threading.Lock()
         self.failure_threshold = max(1, int(self.failure_threshold))
         self.recovery_timeout_sec = max(0.0, float(self.recovery_timeout_sec))
@@ -102,7 +82,6 @@ class AsyncCircuitBreaker:
         self._state_changed_at = self.clock()
         self._semaphore = asyncio.Semaphore(self.max_concurrency)
 
-    # ---------------- 内部状态机 ----------------
     def _remaining_open_sec_locked(self) -> float:
         if self._opened_at is None:
             return 0.0
@@ -110,6 +89,7 @@ class AsyncCircuitBreaker:
         return max(0.0, self.recovery_timeout_sec - elapsed)
 
     def _enter_open_locked(self) -> None:
+        self._generation += 1
         self._state = CircuitState.OPEN
         self._opened_at = self.clock()
         self._state_changed_at = self._opened_at
@@ -117,12 +97,14 @@ class AsyncCircuitBreaker:
         self._half_open_in_flight = 0
 
     def _enter_half_open_locked(self) -> None:
+        self._generation += 1
         self._state = CircuitState.HALF_OPEN
         self._state_changed_at = self.clock()
         self._half_open_granted = 0
         self._half_open_in_flight = 0
 
     def _enter_closed_locked(self) -> None:
+        self._generation += 1
         self._state = CircuitState.CLOSED
         self._state_changed_at = self.clock()
         self._consecutive_failures = 0
@@ -131,90 +113,113 @@ class AsyncCircuitBreaker:
         self._opened_at = None
 
     def _maybe_recover_locked(self) -> None:
-        """open 态冷却期满后自动转 half_open。"""
         if self._state is CircuitState.OPEN and self._remaining_open_sec_locked() <= 0.0:
             self._enter_half_open_locked()
 
-    # ---------------- 放行与归账 ----------------
-    async def acquire(self) -> _Permit:
-        """申请一次调用放行。熔断打开时抛 CircuitOpenError（不占用并发槽）。"""
-        with self._lock:
-            self._maybe_recover_locked()
-            if self._state is CircuitState.OPEN:
-                self._rejected_calls += 1
-                raise CircuitOpenError(self.name, self._remaining_open_sec_locked())
-            permit = _Permit()
-            if self._state is CircuitState.HALF_OPEN:
-                if self._half_open_granted >= self.half_open_max_calls:
-                    self._rejected_calls += 1
-                    raise CircuitOpenError(
-                        self.name,
-                        self.recovery_timeout_sec,
-                        detail="半开探测名额已满。",
-                    )
-                self._half_open_granted += 1
-                self._half_open_in_flight += 1
-                permit.half_open = True
-            self._total_calls += 1
+    def _assert_available_locked(self) -> None:
+        self._maybe_recover_locked()
+        if self._state is CircuitState.OPEN:
+            self._rejected_calls += 1
+            raise CircuitOpenError(self.name, self._remaining_open_sec_locked())
+        if (
+            self._state is CircuitState.HALF_OPEN
+            and self._half_open_granted >= self.half_open_max_calls
+        ):
+            self._rejected_calls += 1
+            raise CircuitOpenError(
+                self.name, self.recovery_timeout_sec, detail="半开探测名额已满。"
+            )
 
+    async def acquire(self) -> _Permit:
+        """先快速预检再等并发槽；获槽后复验并签发当期凭证。"""
+        with self._lock:
+            self._assert_available_locked()
+        await self._semaphore.acquire()
         try:
-            await self._semaphore.acquire()
+            with self._lock:
+                # 排队期间可能已由其他请求触发 OPEN；过期等待者不得出站。
+                self._assert_available_locked()
+                half_open = self._state is CircuitState.HALF_OPEN
+                permit = _Permit(generation=self._generation, half_open=half_open)
+                if half_open:
+                    self._half_open_granted += 1
+                    self._half_open_in_flight += 1
+                self._total_calls += 1
+                return permit
         except BaseException:
-            if permit.half_open:
-                with self._lock:
-                    self._half_open_granted = max(0, self._half_open_granted - 1)
-                    self._half_open_in_flight = max(0, self._half_open_in_flight - 1)
+            self._semaphore.release()
             raise
-        return permit
+
+    def _is_current_locked(self, permit: _Permit) -> bool:
+        return permit.generation == self._generation
 
     def record_success(self, permit: _Permit) -> None:
         if permit.settled:
             return
         permit.settled = True
         with self._lock:
+            if not self._is_current_locked(permit):
+                return
             self._total_successes += 1
-            if permit.half_open or self._state is CircuitState.HALF_OPEN:
-                # 半开探测成功即完全恢复
+            if permit.half_open:
                 self._enter_closed_locked()
             else:
                 self._consecutive_failures = 0
 
     def record_failure(self, permit: _Permit, exc: BaseException) -> None:
-        """登记失败；仅当谓词判定为基础设施故障时才累加并可能打开熔断。"""
         if permit.settled:
             return
         permit.settled = True
-        if not self.failure_predicate(exc):
-            # 4xx 业务错不计入熔断；但若它占用了半开探测名额，必须归还，否则半开会饿死
-            if permit.half_open:
-                with self._lock:
-                    if self._state is CircuitState.HALF_OPEN:
-                        self._half_open_granted = max(0, self._half_open_granted - 1)
-            return
         with self._lock:
+            if not self._is_current_locked(permit):
+                return
+            if not self.failure_predicate(exc):
+                if permit.half_open and self._state is CircuitState.HALF_OPEN:
+                    self._half_open_granted = max(0, self._half_open_granted - 1)
+                return
             self._total_failures += 1
             self._last_failure = f"{type(exc).__name__}: {exc}"[:200]
-            if permit.half_open or self._state is CircuitState.HALF_OPEN:
-                # 半开探测失败立即重新打开，避免放量涌入
+            if permit.half_open:
                 self._enter_open_locked()
                 return
             self._consecutive_failures += 1
             if self._consecutive_failures >= self.failure_threshold:
                 self._enter_open_locked()
 
+    def cancel(self, permit: _Permit) -> None:
+        """取消/断连不计失败，但必须归还当期半开探测名额。"""
+        if permit.settled:
+            return
+        permit.settled = True
+        with self._lock:
+            if (
+                self._is_current_locked(permit)
+                and permit.half_open
+                and self._state is CircuitState.HALF_OPEN
+            ):
+                self._half_open_granted = max(0, self._half_open_granted - 1)
+
     def release(self, permit: _Permit) -> None:
-        """归还并发槽（无论成功、失败还是被取消都必须调用）。"""
-        if permit.half_open:
-            with self._lock:
+        if permit.released:
+            return
+        permit.released = True
+        with self._lock:
+            if (
+                permit.half_open
+                and self._is_current_locked(permit)
+                and self._state is CircuitState.HALF_OPEN
+            ):
                 self._half_open_in_flight = max(0, self._half_open_in_flight - 1)
         self._semaphore.release()
 
     @asynccontextmanager
     async def guard(self) -> AsyncIterator[_Permit]:
-        """上下文管理器形态：`async with breaker.guard(): ...`。"""
         permit = await self.acquire()
         try:
             yield permit
+        except (asyncio.CancelledError, GeneratorExit):
+            self.cancel(permit)
+            raise
         except BaseException as exc:
             self.record_failure(permit, exc)
             raise
@@ -229,15 +234,14 @@ class AsyncCircuitBreaker:
             self._maybe_recover_locked()
             return self._state
 
-    # ---------------- 可观测性 ----------------
     def snapshot(self) -> Dict[str, Any]:
-        """返回可 JSON 序列化的状态快照（供 /api/health 与 /api/stats 暴露）。"""
         with self._lock:
             self._maybe_recover_locked()
             now = self.clock()
             return {
                 "name": self.name,
                 "state": self._state.value,
+                "generation": self._generation,
                 "enabled": True,
                 "failure_threshold": self.failure_threshold,
                 "recovery_timeout_sec": self.recovery_timeout_sec,
@@ -248,6 +252,7 @@ class AsyncCircuitBreaker:
                 "total_successes": self._total_successes,
                 "total_failures": self._total_failures,
                 "rejected_calls": self._rejected_calls,
+                "half_open_granted": self._half_open_granted,
                 "half_open_in_flight": self._half_open_in_flight,
                 "retry_after_sec": round(self._remaining_open_sec_locked(), 3)
                 if self._state is CircuitState.OPEN
@@ -258,10 +263,11 @@ class AsyncCircuitBreaker:
 
 
 def disabled_snapshot(name: str = "llm") -> Dict[str, Any]:
-    """未装配熔断器（如测试桩客户端）时返回的占位快照，保证字段结构稳定。"""
+    """未装配熔断器时返回结构稳定的占位快照。"""
     return {
         "name": name,
         "state": "disabled",
+        "generation": 0,
         "enabled": False,
         "failure_threshold": 0,
         "recovery_timeout_sec": 0.0,
@@ -272,6 +278,7 @@ def disabled_snapshot(name: str = "llm") -> Dict[str, Any]:
         "total_successes": 0,
         "total_failures": 0,
         "rejected_calls": 0,
+        "half_open_granted": 0,
         "half_open_in_flight": 0,
         "retry_after_sec": 0.0,
         "state_changed_ago_sec": 0.0,

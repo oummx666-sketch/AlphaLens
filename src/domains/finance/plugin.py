@@ -2,6 +2,7 @@
 """金融财报领域插件实现（完全自包含：词典、解析规则、SQL/计算工具、元数据路由与专属看板 API）。"""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional
 from fastapi import Query
 
 from src.core.agent.tools import ToolSpec
-from src.core.domain import DomainPlugin
+from src.core.domain import DomainPlugin, ensure_schema_once
 from src.core.ingestion.models import ParsedPage, TableRuleSet
 from src.core.llm import LLMClient
 from src.core.retrieval import HybridRetriever
@@ -87,6 +88,57 @@ def _extract_finance_query_filters(
     return filters
 
 
+_FINANCE_METRICS_COLUMNS = """
+                        SELECT stock_code, period, company_name, report_type,
+                               revenue_yi, revenue_yoy, net_profit_yi, net_profit_yoy,
+                               deducted_profit_yi, cashflow_yi, total_assets_yi, roe, eps,
+                               extraction_source, source_pages_json, audit_flags_json, updated_at
+                        FROM financial_metrics
+"""
+
+
+def _load_finance_metrics(
+    sqlite_store: SQLiteStore, period: Optional[str]
+) -> Dict[str, Any]:
+    """同步纯函数：建表 + 两段取数 + 逐行派生净利率（整体下沉线程池，事件循环零阻塞）。"""
+    ensure_schema_once(sqlite_store, ensure_finance_schema)
+    with sqlite_store.lock:
+        periods_rows = sqlite_store.conn.execute(
+            "SELECT DISTINCT period FROM financial_metrics ORDER BY period DESC"
+        ).fetchall()
+        periods = [r["period"] for r in periods_rows]
+
+        if period and period != "ALL":
+            rows = sqlite_store.conn.execute(
+                _FINANCE_METRICS_COLUMNS + "WHERE period = ?\nORDER BY revenue_yi DESC NULLS LAST",
+                (period,),
+            ).fetchall()
+        else:
+            rows = sqlite_store.conn.execute(
+                _FINANCE_METRICS_COLUMNS + "ORDER BY period DESC, revenue_yi DESC NULLS LAST"
+            ).fetchall()
+
+    items: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        d["source_pages"] = json.loads(d.pop("source_pages_json", "{}") or "{}")
+        d["audit_flags"] = json.loads(d.pop("audit_flags_json", "[]") or "[]")
+        rev = d.get("revenue_yi")
+        np_ = d.get("net_profit_yi")
+        if rev is not None and np_ is not None and rev > 0:
+            d["net_margin_pct"] = round(np_ * 100.0 / rev, 2)
+        else:
+            d["net_margin_pct"] = None
+        items.append(d)
+
+    return {
+        "periods": periods,
+        "active_period": period or "ALL",
+        "total": len(items),
+        "items": items,
+    }
+
+
 class FinancePlugin(DomainPlugin):
     """面向 A 股上市公司定期报告的可插拔领域插件。"""
 
@@ -132,7 +184,7 @@ class FinancePlugin(DomainPlugin):
     ) -> List[ToolSpec]:
         from src.core.config import get_settings
 
-        ensure_finance_schema(sqlite_store)
+        ensure_schema_once(sqlite_store, ensure_finance_schema)
         timeout_sec = float(get_settings().sql_query_timeout_seconds)
         return [
             build_sql_tool(sqlite_store, timeout_seconds=timeout_sec),
@@ -154,57 +206,7 @@ class FinancePlugin(DomainPlugin):
             ),
         ) -> Dict[str, Any]:
             c = get_container()
-            ensure_finance_schema(c.sqlite_store)
-            with c.sqlite_store.lock:
-                periods_rows = c.sqlite_store.conn.execute(
-                    "SELECT DISTINCT period FROM financial_metrics ORDER BY period DESC"
-                ).fetchall()
-                periods = [r["period"] for r in periods_rows]
-
-                if period and period != "ALL":
-                    rows = c.sqlite_store.conn.execute(
-                        """
-                        SELECT stock_code, period, company_name, report_type,
-                               revenue_yi, revenue_yoy, net_profit_yi, net_profit_yoy,
-                               deducted_profit_yi, cashflow_yi, total_assets_yi, roe, eps,
-                               extraction_source, source_pages_json, audit_flags_json, updated_at
-                        FROM financial_metrics
-                        WHERE period = ?
-                        ORDER BY revenue_yi DESC NULLS LAST
-                        """,
-                        (period,),
-                    ).fetchall()
-                else:
-                    rows = c.sqlite_store.conn.execute(
-                        """
-                        SELECT stock_code, period, company_name, report_type,
-                               revenue_yi, revenue_yoy, net_profit_yi, net_profit_yoy,
-                               deducted_profit_yi, cashflow_yi, total_assets_yi, roe, eps,
-                               extraction_source, source_pages_json, audit_flags_json, updated_at
-                        FROM financial_metrics
-                        ORDER BY period DESC, revenue_yi DESC NULLS LAST
-                        """
-                    ).fetchall()
-
-            items: List[Dict[str, Any]] = []
-            for r in rows:
-                d = dict(r)
-                d["source_pages"] = json.loads(d.pop("source_pages_json", "{}") or "{}")
-                d["audit_flags"] = json.loads(d.pop("audit_flags_json", "[]") or "[]")
-                rev = d.get("revenue_yi")
-                np_ = d.get("net_profit_yi")
-                if rev is not None and np_ is not None and rev > 0:
-                    d["net_margin_pct"] = round(np_ * 100.0 / rev, 2)
-                else:
-                    d["net_margin_pct"] = None
-                items.append(d)
-
-            return {
-                "periods": periods,
-                "active_period": period or "ALL",
-                "total": len(items),
-                "items": items,
-            }
+            return await asyncio.to_thread(_load_finance_metrics, c.sqlite_store, period)
 
     def extract_doc_metadata(
         self, pdf_path: Path, pages: List[ParsedPage]

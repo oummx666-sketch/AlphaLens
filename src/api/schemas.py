@@ -68,5 +68,7 @@ class ResearchResumeRequest(BaseModel):
 class MemoryCreateRequest(BaseModel):
     domain: str = Field(default="general", min_length=1, max_length=40, description="工作区领域名")
     content: str = Field(..., min_length=1, max_length=2000, description="长期记忆正文")
-    category: str = Field(default="fact", min_length=1, max_length=40, description="记忆分类")
+    category: Literal["fact", "preference", "conclusion", "note"] = Field(
+        default="fact", description="记忆分类白名单"
+    )
     source_session_id: Optional[str] = Field(default=None, description="可选来源会话 ID")

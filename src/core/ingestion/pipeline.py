@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from src.core.domain import DomainPlugin, GeneralPlugin
 from src.core.embeddings import BaseEmbedder
@@ -17,6 +18,15 @@ from src.core.storage import SQLiteStore
 
 from .chunker import build_chunks_from_pages
 from .pdf_parser import extract_pdf_pages
+
+
+_ACTIVE_INGEST_LOCK = threading.Lock()
+ACTIVE_INGEST_DOC_IDS: Set[str] = set()
+
+
+def is_doc_actively_ingesting(doc_id: str) -> bool:
+    with _ACTIVE_INGEST_LOCK:
+        return doc_id in ACTIVE_INGEST_DOC_IDS
 
 
 @dataclass
@@ -173,25 +183,29 @@ class IngestionPipeline:
                     f"向量条数 ({len(vectors)}) 与可检索块条数 ({len(searchable)}) 不一致"
                 )
 
-        # 5. 若是更新/强制重入库，清理旧分块、旧向量及旧领域业务表记录
-        if is_update or force:
-            self.plugin.on_document_deleted(doc_id, self.sqlite_store)
-            self.sqlite_store.delete_document_chunks(doc_id)
-            await asyncio.to_thread(self.vector_store.delete_by_doc_id, doc_id)
-
-        # 6. 双写状态机：先落 SQLite 为 indexing 状态 -> 写 chunks -> 写 Qdrant 并校验点数 -> 最后翻转为 indexed
-        self.sqlite_store.upsert_document(
-            doc_id=doc_id,
-            source_path=source_str,
-            file_name=path.name,
-            sha256=sha256,
-            domain=self.plugin.name,
-            total_pages=len(pages),
-            chunk_count=len(chunks),
-            metadata=doc_meta,
-            status="indexing",
-        )
+        # 5. 双写状态机：先落 SQLite 为 indexing -> 清旧分块/旧向量/旧领域业务表 -> 写 chunks -> 写 Qdrant
+        #    并校验点数与实存点数 -> 结构化抽取 -> 最后翻转为 indexed。
+        #    先把状态降为 indexing 再做破坏性清理，杜绝"仍是 indexed 但分块已被删"的脏窗口。
+        with _ACTIVE_INGEST_LOCK:
+            ACTIVE_INGEST_DOC_IDS.add(doc_id)
+        upsert_future: Optional[asyncio.Future[Any]] = None
         try:
+            self.sqlite_store.upsert_document(
+                doc_id=doc_id,
+                source_path=source_str,
+                file_name=path.name,
+                sha256=sha256,
+                domain=self.plugin.name,
+                total_pages=len(pages),
+                chunk_count=len(chunks),
+                metadata=doc_meta,
+                status="indexing",
+            )
+            if is_update or force:
+                self.plugin.on_document_deleted(doc_id, self.sqlite_store)
+                self.sqlite_store.delete_document_chunks(doc_id)
+                await asyncio.to_thread(self.vector_store.delete_by_doc_id, doc_id)
+
             self.sqlite_store.insert_chunks(
                 [
                     {
@@ -223,41 +237,75 @@ class IngestionPipeline:
                         }
                     )
                     payloads.append(pl)
-                written = await asyncio.to_thread(
-                    self.vector_store.upsert_points,
-                    [c.chunk_id for c in searchable],
-                    vectors,
-                    payloads,
+                upsert_future = asyncio.ensure_future(
+                    asyncio.to_thread(
+                        self.vector_store.upsert_points,
+                        [c.chunk_id for c in searchable],
+                        vectors,
+                        payloads,
+                    )
                 )
+                written = await asyncio.shield(upsert_future)
                 if written != len(searchable):
                     raise RuntimeError(
                         f"Qdrant 写入点数 ({written}) 与预期可检索块数 ({len(searchable)}) 不一致"
                     )
 
-            # 只有 SQLite 与 Qdrant 双方完全落盘且点数校验通过，才正式标记为 indexed
-            self.sqlite_store.update_document_status(doc_id, "indexed")
-        except Exception:
-            try:
-                self.sqlite_store.delete_document_chunks(doc_id)
-            except Exception:
-                pass
-            try:
-                await asyncio.to_thread(self.vector_store.delete_by_doc_id, doc_id)
-            except Exception:
-                pass
-            self.sqlite_store.update_document_status(doc_id, "failed")
-            raise
+            # 实存点数核验：Qdrant 侧按 doc_id 精确 count 必须覆盖全部可检索块，才允许置 indexed
+            persisted = await asyncio.to_thread(
+                self.vector_store.count_by_doc_id, doc_id
+            )
+            if persisted < len(searchable):
+                raise RuntimeError(
+                    f"Qdrant 实存点数 ({persisted}) 少于可检索块数 ({len(searchable)})"
+                )
 
-        # 7. 触发领域插件后处理钩子（例如抽取结构化指标落表）
-        plugin_res = await self.plugin.on_document_ingested(
-            doc_id=doc_id,
-            pdf_path=path,
-            pages=pages,
-            metadata=doc_meta,
-            sqlite_store=self.sqlite_store,
-            llm_client=self.llm_client,
-            skip_structured=skip_structured,
-        )
+            # 领域结构化抽取（如指标落表）先完成，失败即回滚，绝不让半成品文档挂上 indexed
+            plugin_res = await self.plugin.on_document_ingested(
+                doc_id=doc_id,
+                pdf_path=path,
+                pages=pages,
+                metadata=doc_meta,
+                sqlite_store=self.sqlite_store,
+                llm_client=self.llm_client,
+                skip_structured=skip_structured,
+            )
+
+            # 只有 SQLite 与 Qdrant 双方完全落盘、点数校验通过且结构化抽取成功后，才正式标记为 indexed
+            self.sqlite_store.update_document_status(doc_id, "indexed")
+        except asyncio.CancelledError as exc:
+            # 取消时先等待在途向量写入线程结束，再原子补偿回滚，杜绝“先回滚后写脏”
+            if upsert_future is not None and not upsert_future.done():
+                try:
+                    await asyncio.shield(upsert_future)
+                except Exception:
+                    pass
+            await asyncio.shield(
+                self._rollback_failed(
+                    doc_id=doc_id,
+                    source_path=source_str,
+                    file_name=path.name,
+                    sha256=sha256,
+                    total_pages=len(pages),
+                    metadata=doc_meta,
+                    error=exc,
+                )
+            )
+            raise
+        except Exception as exc:
+            await self._rollback_failed(
+                doc_id=doc_id,
+                source_path=source_str,
+                file_name=path.name,
+                sha256=sha256,
+                total_pages=len(pages),
+                metadata=doc_meta,
+                error=exc,
+            )
+            raise
+        finally:
+            with _ACTIVE_INGEST_LOCK:
+                ACTIVE_INGEST_DOC_IDS.discard(doc_id)
 
         return IngestResult(
             doc_id=doc_id,
@@ -272,3 +320,49 @@ class IngestionPipeline:
             metadata=doc_meta,
             plugin_result=plugin_res,
         )
+
+    async def _rollback_failed(
+        self,
+        *,
+        doc_id: str,
+        source_path: str,
+        file_name: str,
+        sha256: str,
+        total_pages: int,
+        metadata: Dict[str, Any],
+        error: BaseException,
+    ) -> None:
+        """入库失败原子补偿：清 SQLite 分块、清 Qdrant 残留、清半成品结构化记录、状态明确落为 failed。
+
+        只清理本次新写入的产物，绝不触碰任何已成功登记的旧有效源文件/目录。
+        """
+        error_text = f"{type(error).__name__}: {error}"[:500]
+        try:
+            self.sqlite_store.delete_document_chunks(doc_id)
+        except Exception:
+            pass
+        try:
+            await asyncio.to_thread(self.vector_store.delete_by_doc_id, doc_id)
+        except Exception:
+            pass
+        try:
+            self.plugin.on_document_deleted(doc_id, self.sqlite_store)
+        except Exception:
+            pass
+        try:
+            self.sqlite_store.upsert_document(
+                doc_id=doc_id,
+                source_path=source_path,
+                file_name=file_name,
+                sha256=sha256,
+                domain=self.plugin.name,
+                total_pages=total_pages,
+                chunk_count=0,
+                metadata={**metadata, "ingest_error": error_text},
+                status="failed",
+            )
+        except Exception:
+            try:
+                self.sqlite_store.update_document_status(doc_id, "failed")
+            except Exception:
+                pass

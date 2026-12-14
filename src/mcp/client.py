@@ -91,8 +91,8 @@ class MCPClient:
             )
         return self._process
 
-    async def _reset_process(self) -> None:
-        """超时或管道异常后清理子进程，防止迟到响应污染后续请求导致 ID 错位。"""
+    async def _reset_process(self, *, graceful: bool = False) -> None:
+        """超时/取消或正常关闭时清理子进程；graceful=True 先等待 stdin EOF 优雅退出。"""
         process = self._process
         self._process = None
         if process is None:
@@ -100,11 +100,23 @@ class MCPClient:
         if process.stdin is not None and not process.stdin.is_closing():
             process.stdin.close()
         if process.returncode is None:
-            process.terminate()
+            if graceful:
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=min(2.0, self.timeout))
+                    return
+                except asyncio.TimeoutError:
+                    pass
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                return
             try:
                 await asyncio.wait_for(process.wait(), timeout=2.0)
             except asyncio.TimeoutError:
-                process.kill()
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    return
                 await process.wait()
 
     @staticmethod
@@ -140,36 +152,52 @@ class MCPClient:
         return self._check_response(payload, message["id"])
 
     async def _stdio_send(self, message: Dict[str, Any], expect_response: bool) -> Optional[Dict[str, Any]]:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.timeout
         async with self._stdio_lock:
             process = await self._start_process()
             if process.stdin is None or process.stdout is None:
-                await self._reset_process()
+                await self._reset_process(graceful=False)
                 raise MCPError("stdio 子进程管道不可用")
+            wrote = False
             try:
                 data = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
                 process.stdin.write(data)
-                await process.stdin.drain()
+                wrote = True
+                rem = max(0.05, deadline - loop.time())
+                await asyncio.wait_for(process.stdin.drain(), rem)
                 if not expect_response:
                     return None
-                line = await asyncio.wait_for(process.stdout.readline(), self.timeout)
+                rem = max(0.05, deadline - loop.time())
+                line = await asyncio.wait_for(process.stdout.readline(), rem)
+            except asyncio.CancelledError:
+                if wrote:
+                    await asyncio.shield(self._reset_process(graceful=False))
+                raise
             except (BrokenPipeError, ConnectionResetError) as exc:
-                await self._reset_process()
+                await self._reset_process(graceful=False)
                 raise MCPError("stdio 子进程连接已断开") from exc
             except ValueError as exc:
-                await self._reset_process()
+                await self._reset_process(graceful=False)
                 raise MCPError(f"stdio 响应超出单行缓冲上限: {exc}") from exc
             except asyncio.TimeoutError as exc:
-                await self._reset_process()
+                await self._reset_process(graceful=False)
                 raise MCPError(f"stdio 请求超时（>{self.timeout}s）") from exc
             if not line:
                 returncode = process.returncode
-                await self._reset_process()
+                await self._reset_process(graceful=False)
                 raise MCPError(f"stdio 子进程提前退出，returncode={returncode}")
-        try:
-            payload = json.loads(line.decode("utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            raise MCPError(f"stdio 响应不是合法 JSON: {exc}") from exc
-        return self._check_response(payload, message["id"])
+            try:
+                payload = json.loads(line.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                await self._reset_process(graceful=False)
+                raise MCPError(f"stdio 响应不是合法 JSON: {exc}") from exc
+            try:
+                return self._check_response(payload, message["id"])
+            except MCPError as exc:
+                if "响应 ID 不匹配" in str(exc):
+                    await self._reset_process(graceful=False)
+                raise
 
     async def _request(self, method: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         message: Dict[str, Any] = {
@@ -289,30 +317,11 @@ class MCPClient:
         return specs
 
     async def aclose(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if self._http is not None:
-            await self._http.aclose()
-            self._http = None
-        process, self._process = self._process, None
-        if process is None:
-            return
-        if process.stdin is not None:
-            process.stdin.close()
-        if process.returncode is None:
-            try:
-                await asyncio.wait_for(process.wait(), timeout=min(2.0, self.timeout))
-            except asyncio.TimeoutError:
-                try:
-                    process.terminate()
-                except ProcessLookupError:
-                    pass
-                try:
-                    await asyncio.wait_for(process.wait(), timeout=2.0)
-                except asyncio.TimeoutError:
-                    try:
-                        process.kill()
-                    except ProcessLookupError:
-                        pass
-                    await process.wait()
+        async with self._stdio_lock:
+            if self._closed:
+                return
+            self._closed = True
+            if self._http is not None:
+                await self._http.aclose()
+                self._http = None
+            await self._reset_process(graceful=True)
